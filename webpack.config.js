@@ -172,7 +172,7 @@ module.exports = {
         process.env.LIVEKIT_URL || "ws://localhost:7880"
       ),
       __LIVEKIT_TOKEN_URL__: JSON.stringify(
-        process.env.LIVEKIT_TOKEN_URL || "http://localhost:3002"
+        process.env.LIVEKIT_TOKEN_URL || "/api/voice"
       ),
       __DEV_BYPASS_AUTH__: JSON.stringify(
         process.env.DEV_BYPASS_AUTH === "true"

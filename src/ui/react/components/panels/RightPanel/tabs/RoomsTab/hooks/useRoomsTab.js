@@ -15,6 +15,7 @@
 
 import { useState, useCallback, useMemo, useEffect } from "react";
 import { config } from "@Core/config/clientConfig.js";
+import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 import { sessionManager } from "@Core/session/sessionManager.js";
 import { authService } from "@Services/authService.js";
 import { createLogger } from "@Utils/logger.js";
@@ -96,7 +97,11 @@ const SAMPLE_ROOMS = [
  * @returns {Object} Rooms state and handlers
  */
 export function useRoomsTab(options = {}) {
-  const { projectId: propProjectId } = options;
+  const {
+    projectId: propProjectId,
+    activeRoomId = null,
+    onSwitchRoom = null,
+  } = options;
 
   // Get project ID from props or sessionManager
   const projectId = propProjectId || sessionManager.getProjectId?.() || sessionManager.getRoomId?.();
@@ -115,7 +120,32 @@ export function useRoomsTab(options = {}) {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [currentRoomId, setCurrentRoomId] = useState(null);
+  const [currentRoomId, setCurrentRoomId] = useState(
+    activeRoomId || presenceSystem.getRoom?.() || null
+  );
+  const [presenceVersion, setPresenceVersion] = useState(0);
+
+  useEffect(() => {
+    const unsubscribePresence = presenceSystem.onPresenceChange(() => {
+      setPresenceVersion((prev) => prev + 1);
+    });
+    const unsubscribeRoom = presenceSystem.onRoomChange((roomId) => {
+      setCurrentRoomId(roomId || null);
+    });
+
+    setCurrentRoomId(presenceSystem.getRoom?.() || null);
+
+    return () => {
+      unsubscribePresence?.();
+      unsubscribeRoom?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeRoomId !== undefined) {
+      setCurrentRoomId(activeRoomId || null);
+    }
+  }, [activeRoomId]);
 
   // Fetch rooms from API
   useEffect(() => {
@@ -133,17 +163,7 @@ export function useRoomsTab(options = {}) {
       setRooms([]); // Clear existing rooms before fetch
 
       try {
-        const authHeader = await authService.getAuthHeader().catch(() => null);
-        const headers = {};
-        if (authHeader) {
-          headers.Authorization = authHeader;
-        } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-          const devUser = authService.getUser?.();
-          headers["x-user-id"] =
-            devUser?.id || "00000000-0000-0000-0000-000000000002";
-          headers["x-user-name"] = devUser?.name || "Development User";
-          headers["x-user-email"] = devUser?.email || "developer@localhost";
-        }
+        const headers = await authService.buildRequestHeaders();
 
         const url = `${config.apiBaseUrl}/projects/${projectId}/rooms`;
         log.debug("Fetching from URL:", url);
@@ -175,15 +195,17 @@ export function useRoomsTab(options = {}) {
           id: room.id,
           name: room.name,
           type: room.room_type || room.type, // Use room_type from database
-          access: room.settings?.access || room.is_public ? "open" : "private",
+          access:
+            room.settings?.access || (room.is_public ? "open" : "private"),
           hasVoice: room.settings?.hasVoice ?? true,
           hasText: room.settings?.hasText ?? true,
           isPersistent: room.room_type === "main" || room.is_main,
           members: room.members || [],
-          isCurrentRoom: room.isCurrent || room.is_member || false,
+          isCurrentRoom: room.id === currentRoomId,
           settings: room.settings,
           createdAt: room.created_at,
           memberCount: room.member_count || 0,
+          onlineCount: presenceSystem.getRoomUserCount(room.id),
           myRole: room.my_role,
         }));
 
@@ -213,10 +235,12 @@ export function useRoomsTab(options = {}) {
 
         setRooms(uniqueRooms);
 
-        // Set current room if one is marked as current
-        const current = transformedRooms.find((r) => r.isCurrentRoom);
-        if (current) {
-          setCurrentRoomId(current.id);
+        if (!currentRoomId) {
+          const mainRoom = transformedRooms.find((room) => room.type === "main");
+          if (mainRoom) {
+            setCurrentRoomId(mainRoom.id);
+            presenceSystem.setRoom(mainRoom.id);
+          }
         }
       } catch (err) {
         log.error("Failed to fetch rooms:", err);
@@ -230,17 +254,23 @@ export function useRoomsTab(options = {}) {
     };
 
     fetchRooms();
-  }, [projectId]);
+  }, [currentRoomId, projectId]);
 
   // Get current room
   const currentRoom = useMemo(() => {
     return rooms.find((r) => r.isCurrentRoom || r.id === currentRoomId);
-  }, [rooms, currentRoomId]);
+  }, [rooms, currentRoomId, presenceVersion]);
 
   // Filter rooms by search and group by type
   const groupedRooms = useMemo(() => {
     const query = searchQuery.toLowerCase();
-    const filtered = rooms.filter(
+    const enrichedRooms = rooms.map((room) => ({
+      ...room,
+      onlineCount: presenceSystem.getRoomUserCount(room.id),
+      isCurrentRoom: room.id === currentRoomId,
+    }));
+
+    const filtered = enrichedRooms.filter(
       (r) =>
         r.name.toLowerCase().includes(query) ||
         r.members.some((m) => m.name?.toLowerCase().includes(query))
@@ -261,26 +291,16 @@ export function useRoomsTab(options = {}) {
     });
 
     return grouped;
-  }, [rooms, searchQuery]);
+  }, [presenceVersion, rooms, searchQuery]);
 
   // Handlers
   const handleJoinRoom = useCallback(async (roomId) => {
     if (!projectId) return;
 
     try {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {
+      const headers = await authService.buildRequestHeaders({
         "Content-Type": "application/json",
-      };
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      });
 
       const response = await fetch(
         `${config.apiBaseUrl}/projects/${projectId}/rooms/${roomId}/join`,
@@ -295,36 +315,29 @@ export function useRoomsTab(options = {}) {
         throw new Error(`Failed to join room: ${response.status}`);
       }
 
-      // Update local state optimistically
+      const joinedRoom = rooms.find((room) => room.id === roomId);
+      onSwitchRoom?.(roomId, joinedRoom?.name);
+      presenceSystem.setRoom(roomId);
       setRooms((prev) =>
         prev.map((r) => ({
           ...r,
           isCurrentRoom: r.id === roomId,
+          onlineCount: presenceSystem.getRoomUserCount(r.id),
         }))
       );
       setCurrentRoomId(roomId);
     } catch (err) {
       log.error("Failed to join room:", err);
     }
-  }, [projectId]);
+  }, [onSwitchRoom, projectId, rooms]);
 
   const handleLeaveRoom = useCallback(async (roomId) => {
     if (!projectId) return;
 
     try {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {
+      const headers = await authService.buildRequestHeaders({
         "Content-Type": "application/json",
-      };
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      });
 
       const response = await fetch(
         `${config.apiBaseUrl}/projects/${projectId}/rooms/${roomId}/leave`,
@@ -342,36 +355,30 @@ export function useRoomsTab(options = {}) {
       // Go back to main room
       const mainRoom = rooms.find((r) => r.type === "main");
       if (mainRoom) {
+        onSwitchRoom?.(mainRoom.id, mainRoom.name);
+        presenceSystem.setRoom(mainRoom.id);
         setCurrentRoomId(mainRoom.id);
         setRooms((prev) =>
           prev.map((r) => ({
             ...r,
             isCurrentRoom: r.id === mainRoom.id,
+            onlineCount: presenceSystem.getRoomUserCount(r.id),
           }))
         );
       }
     } catch (err) {
       log.error("Failed to leave room:", err);
     }
-  }, [projectId, rooms]);
+  }, [onSwitchRoom, projectId, rooms]);
 
   const handleCreateRoom = useCallback(async (roomConfig) => {
     if (!projectId) return;
 
     try {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {
+      setError(null);
+      const headers = await authService.buildRequestHeaders({
         "Content-Type": "application/json",
-      };
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      });
 
       const response = await fetch(
         `${config.apiBaseUrl}/projects/${projectId}/rooms`,
@@ -393,7 +400,16 @@ export function useRoomsTab(options = {}) {
       );
 
       if (!response.ok) {
-        throw new Error(`Failed to create room: ${response.status}`);
+        let errorMessage = `Failed to create room: ${response.status}`;
+        try {
+          const errorData = await response.json();
+          if (errorData?.error) {
+            errorMessage = errorData.error;
+          }
+        } catch {
+          // Keep the status-based fallback when the response isn't JSON.
+        }
+        throw new Error(errorMessage);
       }
 
       // Server returns room as flat object, not nested under data.room
@@ -414,11 +430,13 @@ export function useRoomsTab(options = {}) {
           isCurrentRoom: false,
           settings: newRoom.settings,
           createdAt: newRoom.created_at,
+          onlineCount: 0,
         },
       ]);
       setShowCreateForm(false);
     } catch (err) {
       log.error("Failed to create room:", err);
+      setError(err.message || "Failed to create room");
     }
   }, [projectId]);
 
@@ -426,17 +444,8 @@ export function useRoomsTab(options = {}) {
     if (!projectId) return;
 
     try {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {};
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      setError(null);
+      const headers = await authService.buildRequestHeaders();
 
       const response = await fetch(
         `${config.apiBaseUrl}/projects/${projectId}/rooms/${roomId}`,
@@ -448,15 +457,39 @@ export function useRoomsTab(options = {}) {
       );
 
       if (!response.ok) {
-        throw new Error(`Failed to delete room: ${response.status}`);
+        let errorMessage = `Failed to delete room: ${response.status}`;
+        try {
+          const errorData = await response.json();
+          if (errorData?.error) {
+            errorMessage = errorData.error;
+          }
+        } catch {
+          // Keep the status-based fallback when the response isn't JSON.
+        }
+        throw new Error(errorMessage);
       }
 
       // Remove from local state
-      setRooms((prev) => prev.filter((r) => r.id !== roomId));
+      const deletedCurrentRoom = currentRoomId === roomId;
+      const remainingRooms = rooms.filter((r) => r.id !== roomId);
+      setRooms(remainingRooms);
+
+      if (deletedCurrentRoom) {
+        const mainRoom = remainingRooms.find((room) => room.type === "main");
+        if (mainRoom) {
+          onSwitchRoom?.(mainRoom.id, mainRoom.name);
+          presenceSystem.setRoom(mainRoom.id);
+          setCurrentRoomId(mainRoom.id);
+        } else {
+          presenceSystem.setRoom(null);
+          setCurrentRoomId(null);
+        }
+      }
     } catch (err) {
       log.error("Failed to delete room:", err);
+      setError(err.message || "Failed to delete room");
     }
-  }, [projectId]);
+  }, [currentRoomId, onSwitchRoom, projectId, rooms]);
 
   return {
     // Data

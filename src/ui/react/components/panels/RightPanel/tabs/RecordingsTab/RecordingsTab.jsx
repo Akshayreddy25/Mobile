@@ -19,13 +19,19 @@
 
 import React from 'react';
 import { Icon } from '@UI/react/components/atoms';
-import { LabeledButton } from '@UI/react/components/molecules';
 import { Button } from '@UI/react/components/atoms/Button';
 import { CollapsibleHeaderSection, StatusDot, StatBadge, SectionHeader } from '@UI/react/components/molecules/HeaderSection';
 import { SearchBar } from '@UI/react/components/molecules/SearchBar';
 
 import { useRecordingsTab, MARKER_TYPES } from './hooks/useRecordingsTab';
 import { RecordingCard } from './components/RecordingCard';
+import {
+    RecordingPlaybackModal,
+    RecordingPlaybackPanelBody,
+    formatDurationMs,
+    formatPlaybackEvent,
+    formatPlaybackEventDetail,
+} from './components/RecordingPlaybackModal';
 
 import './RecordingsTab.scss';
 
@@ -183,6 +189,9 @@ export function RecordingsTab({ workspaceId }) {
         handleExport,
         handleDownload,
         handleDelete,
+        handleTogglePlayback,
+        handlePausePlayback,
+        handleSeekPlayback,
         refresh,
         // Markers
         markers,
@@ -196,38 +205,77 @@ export function RecordingsTab({ workspaceId }) {
         handleQuickMarker,
         handleDeleteMarker,
         handleToggleMarkerInput,
+        // Playback
+        playbackRecordingId,
+        isPlaybackPlaying,
+        isPlaybackLoading,
+        playbackTimeMs,
+        playbackDurationMs,
+        playbackProgress,
+        playbackEvents,
+        playbackEventIndex,
+        playbackCurrentEvent,
+        playbackError,
     } = useRecordingsTab();
+    const [playbackModalRecordingId, setPlaybackModalRecordingId] = React.useState(null);
+    const playbackSectionActiveEventRef = React.useRef(null);
+
+    const playbackModalRecording = React.useMemo(
+        () => recordings.find((item) => item.id === playbackModalRecordingId) || null,
+        [playbackModalRecordingId, recordings]
+    );
+
+    const handleOpenPlaybackModal = React.useCallback((recordingId) => {
+        if (!recordingId) return;
+        setSelectedRecording(recordingId);
+        setPlaybackModalRecordingId(recordingId);
+
+        if (playbackRecordingId !== recordingId || !isPlaybackPlaying) {
+            handleTogglePlayback(recordingId);
+        }
+    }, [handleTogglePlayback, isPlaybackPlaying, playbackRecordingId, setSelectedRecording]);
+
+    const handleClosePlaybackModal = React.useCallback(() => {
+        handlePausePlayback();
+        setPlaybackModalRecordingId(null);
+    }, [handlePausePlayback]);
+
+    React.useEffect(() => {
+        if (!playbackModalRecording || !playbackSectionActiveEventRef.current) return;
+        playbackSectionActiveEventRef.current.scrollIntoView({ block: 'nearest' });
+    }, [playbackEventIndex, playbackModalRecording]);
 
     return (
-        <div className="recordings-panel">
-            {/* Panel Header */}
-            <div className="panel-header panel-header--red">
-                <Icon name="video" size={14} className="panel-header__icon" />
-                <span className="panel-header__title">Recording</span>
-                <div className="panel-header__spacer" />
-                <span className="panel-header__count">
-                    {isRecording ? 'Recording...' : `${recordings.length} saved`}
-                </span>
-            </div>
-
-            {/* Error display */}
-            {error && (
-                <div className="recordings-panel__error">
-                    <Icon name="alertCircle" size={14} />
-                    <span>{error}</span>
+        <>
+            <div className="recordings-panel">
+                {/* Panel Header */}
+                <div className="panel-header panel-header--red">
+                    <Icon name="video" size={14} className="panel-header__icon" />
+                    <span className="panel-header__title">Recording</span>
+                    <div className="panel-header__spacer" />
+                    <span className="panel-header__count">
+                        {isRecording ? 'Recording...' : `${recordings.length} saved`}
+                    </span>
                 </div>
-            )}
 
-            {/* Recording Status/Controls */}
-            <div className="recordings-panel__header">
-                <CollapsibleHeaderSection
-                    icon="radio"
-                    title={isRecording ? "Live Session" : "Start Session"}
-                    color={isRecording ? "red" : "default"}
-                    defaultExpanded={true}
-                >
-                    {isRecording ? (
-                        <>
+                {/* Error display */}
+                {error && (
+                    <div className="recordings-panel__error">
+                        <Icon name="alertCircle" size={14} />
+                        <span>{error}</span>
+                    </div>
+                )}
+
+                {/* Recording Status/Controls */}
+                <div className="recordings-panel__header">
+                    <CollapsibleHeaderSection
+                        icon="radio"
+                        title={isRecording ? "Live Session" : "Start Session"}
+                        color={isRecording ? "red" : "default"}
+                        defaultExpanded={true}
+                    >
+                        {isRecording ? (
+                            <>
                             {/* Row 1: Recording name + status */}
                             <div className="recording-status__info">
                                 <StatusDot
@@ -305,22 +353,80 @@ export function RecordingsTab({ workspaceId }) {
                                     ))}
                                 </div>
                             )}
-                        </>
-                    ) : (
-                        <Button
-                            icon="radio"
-                            variant="danger"
-                            fullWidth
-                            onClick={handleStartRecording}
-                        >
-                            Start Recording
-                        </Button>
-                    )}
-                </CollapsibleHeaderSection>
-            </div>
+                            </>
+                        ) : (
+                            <Button
+                                icon="radio"
+                                variant="danger"
+                                fullWidth
+                                onClick={handleStartRecording}
+                            >
+                                Start Recording
+                            </Button>
+                        )}
+                    </CollapsibleHeaderSection>
+                </div>
 
-            {/* Past Recordings List */}
-            <div className="recordings-panel__list">
+                {playbackModalRecording && (
+                    <div className="recordings-panel__playback-workspace">
+                        <div className="recordings-panel__playback-header">
+                            <div className="recordings-panel__playback-header-copy">
+                                <Icon name="play" size={14} />
+                                <span>
+                                    Playback Details: {playbackModalRecording.metadata?.name || 'Untitled Recording'}
+                                </span>
+                            </div>
+                            <button
+                                className="recordings-panel__playback-close"
+                                onClick={handleClosePlaybackModal}
+                                title="Close playback details"
+                            >
+                                <Icon name="x" size={14} />
+                            </button>
+                        </div>
+
+                        <RecordingPlaybackPanelBody
+                            metaItems={[
+                                `Status: ${playbackModalRecording.status || 'ready'}`,
+                                `Duration: ${formatDurationMs(Number(playbackModalRecording.duration_ms || playbackDurationMs || 0))}`,
+                                `${playbackModalRecording.event_count || 0} events`,
+                                playbackModalRecording.recorded_by_name
+                                    ? `By ${playbackModalRecording.recorded_by_name}`
+                                    : null,
+                            ].filter(Boolean)}
+                            playbackLabel={
+                                isPlaybackLoading
+                                    ? 'Loading playback events...'
+                                    : (playbackError || formatPlaybackEvent(playbackCurrentEvent))
+                            }
+                            playbackDetail={playbackError || formatPlaybackEventDetail(playbackCurrentEvent)}
+                            eventCount={playbackModalRecording.event_count || 0}
+                            playbackEventIndex={playbackEventIndex}
+                            isPlaybackLoading={isPlaybackLoading}
+                            isPlaybackPlaying={isPlaybackPlaying}
+                            playbackDurationMs={playbackDurationMs || Number(playbackModalRecording.duration_ms || 0)}
+                            playbackTimeMs={playbackTimeMs}
+                            playbackProgress={playbackProgress}
+                            playbackEvents={playbackEvents}
+                            playbackCurrentEvent={playbackCurrentEvent}
+                            activeEventRef={playbackSectionActiveEventRef}
+                            handleSeekStart={() => handleSeekPlayback(playbackModalRecording.id, 0, { play: false })}
+                            handlePlayPause={() => handleTogglePlayback(playbackModalRecording.id)}
+                            handleSeekEnd={() => handleSeekPlayback(playbackModalRecording.id, playbackDurationMs || Number(playbackModalRecording.duration_ms || 0), { play: false })}
+                            handleProgressSeek={(e) => {
+                                const totalDuration = playbackDurationMs || Number(playbackModalRecording.duration_ms || 0);
+                                if (!totalDuration) return;
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                if (!rect.width) return;
+                                const ratio = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1);
+                                handleSeekPlayback(playbackModalRecording.id, totalDuration * ratio);
+                            }}
+                        />
+                    </div>
+                )}
+
+                {/* Past Recordings List */}
+                <div className="recordings-panel__list">
                 <SectionHeader
                     icon="video"
                     color="var(--color-accent-red)"
@@ -329,12 +435,12 @@ export function RecordingsTab({ workspaceId }) {
                     Past Recordings
                 </SectionHeader>
 
-                {/* Search */}
-                <SearchBar
-                    value={searchQuery}
-                    onChange={setSearchQuery}
-                    placeholder="Search recordings..."
-                />
+                    {/* Search */}
+                    <SearchBar
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        placeholder="Search recordings..."
+                    />
 
                 {/* Controls Row */}
                 <div className="recordings-tab__toolbar">
@@ -401,36 +507,79 @@ export function RecordingsTab({ workspaceId }) {
                 )}
 
                 {/* Recordings list */}
-                <div className="recordings-list">
-                    {filteredRecordings.map(recording => (
-                        <RecordingCard
-                            key={recording.id}
-                            recording={recording}
-                            isSelected={selectedRecording === recording.id}
-                            onSelect={setSelectedRecording}
-                            onExport={handleExport}
-                            onDownload={handleDownload}
-                            onDelete={handleDelete}
-                            isExporting={exportingId === recording.id}
-                        />
-                    ))}
+                    <div className="recordings-list">
+                        {filteredRecordings.map(recording => (
+                            <RecordingCard
+                                key={recording.id}
+                                recording={recording}
+                                isSelected={selectedRecording === recording.id}
+                                onSelect={setSelectedRecording}
+                                onExport={handleExport}
+                                onDownload={handleDownload}
+                                onDelete={handleDelete}
+                                isExporting={exportingId === recording.id}
+                                isPlaybackActive={playbackRecordingId === recording.id}
+                                isPlaybackPlaying={
+                                    playbackRecordingId === recording.id && isPlaybackPlaying
+                                }
+                                isPlaybackLoading={
+                                    playbackRecordingId === recording.id && isPlaybackLoading
+                                }
+                                playbackTimeMs={
+                                    playbackRecordingId === recording.id ? playbackTimeMs : 0
+                                }
+                                playbackDurationMs={
+                                    playbackRecordingId === recording.id
+                                        ? playbackDurationMs
+                                        : Number(recording.duration_ms || 0)
+                                }
+                                playbackEventIndex={
+                                    playbackRecordingId === recording.id ? playbackEventIndex : -1
+                                }
+                                playbackCurrentEvent={
+                                    playbackRecordingId === recording.id ? playbackCurrentEvent : null
+                                }
+                                playbackError={
+                                    playbackRecordingId === recording.id ? playbackError : null
+                                }
+                                onOpenPlayback={handleOpenPlaybackModal}
+                            />
+                        ))}
+                    </div>
+                </div>
+
+                {/* Footer */}
+                <div className="panel-footer">
+                    <span className="panel-footer__info">
+                        Storage: {totalSize}
+                    </span>
+                    <button
+                        className="panel-footer__btn panel-footer__btn--icon"
+                        onClick={refresh}
+                        title="Refresh"
+                    >
+                        <Icon name="refreshCw" size={11} />
+                    </button>
                 </div>
             </div>
-
-            {/* Footer */}
-            <div className="panel-footer">
-                <span className="panel-footer__info">
-                    Storage: {totalSize}
-                </span>
-                <button
-                    className="panel-footer__btn panel-footer__btn--icon"
-                    onClick={refresh}
-                    title="Refresh"
-                >
-                    <Icon name="refreshCw" size={11} />
-                </button>
-            </div>
-        </div>
+            <RecordingPlaybackModal
+                recording={playbackModalRecording}
+                isOpen={!!playbackModalRecording}
+                isPlaybackPlaying={!!playbackModalRecording && isPlaybackPlaying}
+                isPlaybackLoading={!!playbackModalRecording && isPlaybackLoading}
+                playbackTimeMs={playbackTimeMs}
+                playbackDurationMs={playbackDurationMs || Number(playbackModalRecording?.duration_ms || 0)}
+                playbackProgress={playbackProgress}
+                playbackEvents={playbackEvents}
+                playbackEventIndex={playbackEventIndex}
+                playbackCurrentEvent={playbackCurrentEvent}
+                playbackError={playbackError}
+                onClose={handleClosePlaybackModal}
+                onPlayPause={handleTogglePlayback}
+                onPausePlayback={handlePausePlayback}
+                onSeek={handleSeekPlayback}
+            />
+        </>
     );
 }
 

@@ -16,11 +16,14 @@
  * <PeopleTab workspaceId="ws-1" roomId="room-1" />
  */
 
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Icon, IconButton } from '@UI/react/components/atoms';
 import { LabeledButton } from '@UI/react/components/molecules';
 import { SubtabBar } from '@UI/react/components/molecules/SubtabBar';
 import { SearchBar } from '@UI/react/components/molecules/SearchBar';
+import { usePresence } from '@UI/react/hooks/usePresence.js';
+import { toast } from '@UI/react/store/toastStore';
+import { presenceSystem } from '@Collaboration/presence/presenceSystem.js';
 
 import { usePeopleTab } from './hooks/usePeopleTab';
 import { RoomSubtab } from './components/RoomSubtab';
@@ -60,6 +63,41 @@ export function PeopleTab({ workspaceId, roomId }) {
         onlineCount,
         isInitialized,
     } = usePeopleTab();
+    const { currentUser } = usePresence();
+    const localCapabilities = currentUser?.capabilities || null;
+    const activePresenter = presenceSystem.getActivePresenter(roomId);
+    const hasPresenter = !!activePresenter && !activePresenter.isYou;
+    const handleInvite = useCallback(async () => {
+        const inviteUrl = new URL(window.location.href);
+        const effectiveRoomId = roomId || currentUser?.roomId || presenceSystem.getRoom?.() || null;
+
+        if (effectiveRoomId) {
+            inviteUrl.searchParams.set('inviteRoom', effectiveRoomId);
+        } else {
+            inviteUrl.searchParams.delete('inviteRoom');
+        }
+
+        inviteUrl.searchParams.set('inviteFresh', '1');
+
+        inviteUrl.searchParams.delete('devUser');
+        inviteUrl.searchParams.delete('demoPeople');
+        inviteUrl.searchParams.delete('demoDataset');
+        inviteUrl.searchParams.delete('demoScene');
+
+        const inviteLink = inviteUrl.toString();
+
+        try {
+            await navigator.clipboard.writeText(inviteLink);
+            toast.success(`${effectiveRoomId ? 'Room' : 'Project'} invite link copied to clipboard.`, {
+                description: effectiveRoomId
+                    ? 'Open it in another browser or send it to a collaborator.'
+                    : 'This link opens the current project even when no breakout room is selected.',
+            });
+        } catch (error) {
+            window.prompt('Copy this invite link', inviteLink);
+            toast.info(`${effectiveRoomId ? 'Room' : 'Project'} invite link is ready to copy.`);
+        }
+    }, [currentUser?.roomId, roomId]);
 
     return (
         <div className="people-tab">
@@ -100,6 +138,7 @@ export function PeopleTab({ workspaceId, roomId }) {
                         searchQuery={searchQuery}
                         selectedMember={selectedMember}
                         onSelectMember={handleSelectMember}
+                        localCapabilities={localCapabilities}
                     />
                 )}
                 {activeSubtab === 'breakout' && (
@@ -108,6 +147,7 @@ export function PeopleTab({ workspaceId, roomId }) {
                         searchQuery={searchQuery}
                         selectedMember={selectedMember}
                         onSelectMember={handleSelectMember}
+                        localCapabilities={localCapabilities}
                     />
                 )}
                 {activeSubtab === 'project' && (
@@ -115,6 +155,7 @@ export function PeopleTab({ workspaceId, roomId }) {
                         searchQuery={searchQuery}
                         selectedMember={selectedMember}
                         onSelectMember={handleSelectMember}
+                        localCapabilities={localCapabilities}
                     />
                 )}
             </div>
@@ -125,6 +166,7 @@ export function PeopleTab({ workspaceId, roomId }) {
                     icon="userPlus"
                     label="Invite"
                     size="sm"
+                    onClick={handleInvite}
                 />
                 <IconButton
                     icon="eye"
@@ -136,8 +178,29 @@ export function PeopleTab({ workspaceId, roomId }) {
                 <IconButton
                     icon="hand"
                     size="sm"
-                    variant="ghost"
-                    tooltip="Raise Hand"
+                    variant={currentUser?.handRaised ? "primary" : "ghost"}
+                    tooltip={currentUser?.handRaised ? "Lower Hand" : "Raise Hand"}
+                    onClick={() => presenceSystem.toggleHandRaised()}
+                />
+                <IconButton
+                    icon="star"
+                    size="sm"
+                    variant={currentUser?.role === 'presenter' ? "primary" : "ghost"}
+                    tooltip={
+                        hasPresenter && currentUser?.role !== 'presenter'
+                            ? `Presenter Lock Taken by ${activePresenter?.userName || 'another user'}`
+                            : (currentUser?.role === 'presenter' ? "Release Presenter Lock" : "Take Presenter Lock")
+                    }
+                    disabled={hasPresenter && currentUser?.role !== 'presenter'}
+                    onClick={() => {
+                        const isPresenter = currentUser?.role === 'presenter';
+                        if (isPresenter) {
+                            presenceSystem.releasePresenterRole();
+                            return;
+                        }
+
+                        presenceSystem.requestPresenterRole({ roomId });
+                    }}
                 />
                 <IconButton
                     icon="settings"

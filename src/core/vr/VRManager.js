@@ -10,6 +10,9 @@
 
 import { vr as log } from "@Utils/logger.js";
 import { BaseManager } from "@Core/data/managers/BaseManager.js";
+import { viewConfigurationManager } from "@Core/data/managers/ViewConfigurationManager.js";
+import { vrIsolationMode } from "@Core/vr/VRIsolationMode.js";
+import { vrModeManager } from "@VR/vrModeManager.js";
 
 /**
  * VRManager - Manages VR session lifecycle
@@ -31,12 +34,23 @@ class VRManager extends BaseManager {
         "modeChanged",
         "isolationEntered",
         "isolationExited",
+        "isolationUpdated",
         "handConnected",
         "handDisconnected",
         "controllerConnected",
         "controllerDisconnected",
+        "controllerUpdate",
+        "handUpdate",
         "selectStart",
         "selectEnd",
+        "squeezeStart",
+        "squeezeEnd",
+        "buttonPress",
+        "buttonRelease",
+        "sessionStarted",
+        "sessionEnded",
+        "frame",
+        "error",
       ],
       logCategory: "vr",
     });
@@ -57,6 +71,8 @@ class VRManager extends BaseManager {
     this._glContext = null;
     this._frameId = null;
     this._isRendering = false;
+    this._viewerPose = null;
+    this._isolationMode = vrIsolationMode;
 
     // Frame timing
     this._lastFrameTime = 0;
@@ -72,6 +88,30 @@ class VRManager extends BaseManager {
     this._handleSelectEnd = this._handleSelectEnd.bind(this);
     this._handleSqueezeStart = this._handleSqueezeStart.bind(this);
     this._handleSqueezeEnd = this._handleSqueezeEnd.bind(this);
+
+    this._isolationCleanup = [
+      this._isolationMode.on("scaleChanged", (data) => {
+        this._emit("isolationUpdated", {
+          ...data,
+          isolatedViewId: this._isolatedViewId,
+          state: this._isolationMode.getState(),
+        });
+      }),
+      this._isolationMode.on("positionChanged", (data) => {
+        this._emit("isolationUpdated", {
+          ...data,
+          isolatedViewId: this._isolatedViewId,
+          state: this._isolationMode.getState(),
+        });
+      }),
+      this._isolationMode.on("transitionEnd", (data) => {
+        this._emit("isolationUpdated", {
+          ...data,
+          isolatedViewId: this._isolatedViewId,
+          state: this._isolationMode.getState(),
+        });
+      }),
+    ];
   }
 
   // ===========================================================================
@@ -246,6 +286,7 @@ class VRManager extends BaseManager {
         config: this._sessionConfig,
       });
       this._emit("modeChanged", { mode: this._mode });
+      vrModeManager.setMode("vr");
 
       // Start render loop
       this._frameId = this._xrSession.requestAnimationFrame(this._onXRFrame);
@@ -356,6 +397,8 @@ class VRManager extends BaseManager {
     this._isRendering = false;
     this._frameCount = 0;
     this._sessionConfig = null;
+    this._viewerPose = null;
+    this._isolationMode.reset();
 
     // Reset mode
     const wasIsolated = this._mode === "isolated";
@@ -366,6 +409,7 @@ class VRManager extends BaseManager {
     this._emit("sessionEnded", { wasIsolated });
     this._emit("vrExited", { wasIsolated });
     this._emit("modeChanged", { mode: this._mode });
+    vrModeManager.setMode("desktop");
   }
 
   // ===========================================================================
@@ -400,6 +444,7 @@ class VRManager extends BaseManager {
         // No pose available (tracking lost)
         return;
       }
+      this._viewerPose = viewerPose.transform || null;
 
       // Update input source poses
       const controllerPoses = this._updateInputPoses(frame);
@@ -451,7 +496,15 @@ class VRManager extends BaseManager {
           this._emit("controllerUpdate", {
             source,
             handedness: data.handedness,
+            hand: data.handedness,
             gripPose,
+            controller: {
+              source,
+              handedness: data.handedness,
+              gripPose,
+              targetRayPose: poses[data.handedness].targetRayPose,
+              gamepad: source.gamepad,
+            },
             gamepad: source.gamepad,
           });
         }
@@ -494,7 +547,9 @@ class VRManager extends BaseManager {
 
           this._emit("handUpdate", {
             handedness,
+            hand: handedness,
             joints,
+            pose: joints,
           });
         }
       }
@@ -619,6 +674,14 @@ class VRManager extends BaseManager {
     this._emit("selectStart", {
       source: event.inputSource,
       handedness: data?.handedness,
+      hand: data?.handedness,
+      frame: event.frame,
+    });
+    this._emit("buttonPress", {
+      source: event.inputSource,
+      handedness: data?.handedness,
+      hand: data?.handedness,
+      button: "trigger",
       frame: event.frame,
     });
   }
@@ -632,6 +695,14 @@ class VRManager extends BaseManager {
     this._emit("selectEnd", {
       source: event.inputSource,
       handedness: data?.handedness,
+      hand: data?.handedness,
+      frame: event.frame,
+    });
+    this._emit("buttonRelease", {
+      source: event.inputSource,
+      handedness: data?.handedness,
+      hand: data?.handedness,
+      button: "trigger",
       frame: event.frame,
     });
   }
@@ -645,6 +716,14 @@ class VRManager extends BaseManager {
     this._emit("squeezeStart", {
       source: event.inputSource,
       handedness: data?.handedness,
+      hand: data?.handedness,
+      frame: event.frame,
+    });
+    this._emit("buttonPress", {
+      source: event.inputSource,
+      handedness: data?.handedness,
+      hand: data?.handedness,
+      button: "grip",
       frame: event.frame,
     });
   }
@@ -658,6 +737,14 @@ class VRManager extends BaseManager {
     this._emit("squeezeEnd", {
       source: event.inputSource,
       handedness: data?.handedness,
+      hand: data?.handedness,
+      frame: event.frame,
+    });
+    this._emit("buttonRelease", {
+      source: event.inputSource,
+      handedness: data?.handedness,
+      hand: data?.handedness,
+      button: "grip",
       frame: event.frame,
     });
   }
@@ -726,55 +813,57 @@ class VRManager extends BaseManager {
    * @param {string} viewId - The ViewConfiguration ID to isolate
    */
   enterIsolationMode(viewId) {
-    log.debug(
-      `VRManager.enterIsolationMode(${viewId}) - STUB: Not fully implemented`
-    );
-
     if (this._mode !== "grid") {
       log.warn("Must be in VR grid mode to enter isolation");
-      return;
+      return null;
     }
 
-    // TODO: Full implementation
-    // 1. Scale up selected view to room size
-    // 2. Hide other views (fade out)
-    // 3. Enable room-scale tracking
-    // 4. Show "return to grid" UI
-    // 5. Position model at comfortable viewing distance
+    const viewConfig = viewConfigurationManager.getView(viewId);
+    if (!viewConfig) {
+      log.warn(`Cannot enter isolation mode for missing view ${viewId}`);
+      return null;
+    }
 
+    const isolationState = this._isolationMode.isolateView(viewConfig, {
+      transitionMs: 500,
+      gridState: {
+        previousViewId: this._isolatedViewId,
+        activeViewId: viewId,
+      },
+    });
     this._mode = "isolated";
     this._isolatedViewId = viewId;
 
-    this._emit("isolationEntered", { viewId });
-    this._emit("modeChanged", { mode: this._mode, isolatedViewId: viewId });
+    this._emit("isolationEntered", { viewId, isolationState, viewConfig });
+    this._emit("modeChanged", {
+      mode: this._mode,
+      isolatedViewId: viewId,
+      isolationState,
+    });
 
     log.debug(`Entered isolation mode for view: ${viewId}`);
+    return isolationState;
   }
 
   /**
    * Exit isolation mode - return to grid view
    */
   exitIsolationMode() {
-    log.debug("VRManager.exitIsolationMode() - STUB: Not fully implemented");
-
     if (this._mode !== "isolated") {
       log.warn("Not in isolation mode");
-      return;
+      return null;
     }
 
-    // TODO: Full implementation
-    // 1. Scale down view
-    // 2. Restore grid layout (fade in)
-    // 3. Return to grid tracking mode
-
     const previousViewId = this._isolatedViewId;
+    const isolationState = this._isolationMode.returnToGrid();
     this._mode = "grid";
     this._isolatedViewId = null;
 
-    this._emit("isolationExited", { viewId: previousViewId });
-    this._emit("modeChanged", { mode: this._mode });
+    this._emit("isolationExited", { viewId: previousViewId, isolationState });
+    this._emit("modeChanged", { mode: this._mode, isolationState });
 
     log.debug("Exited isolation mode, returned to grid");
+    return isolationState;
   }
 
   // ===========================================================================
@@ -795,6 +884,8 @@ class VRManager extends BaseManager {
       frameCount: this._frameCount,
       controllerCount: this.getControllers().length,
       hasHandTracking: this.hasHandTracking(),
+      isolationState: this._isolationMode.getState(),
+      viewerPose: this._viewerPose,
     };
   }
 
@@ -859,6 +950,14 @@ class VRManager extends BaseManager {
     return this._sessionConfig ? { ...this._sessionConfig } : null;
   }
 
+  getIsolationState() {
+    return this._isolationMode.getState();
+  }
+
+  getHeadPose() {
+    return this._viewerPose;
+  }
+
   // ===========================================================================
   // CLEANUP
   // ===========================================================================
@@ -871,6 +970,10 @@ class VRManager extends BaseManager {
     // Clear VR-specific state
     this._inputSources.clear();
     this._hands = { left: null, right: null };
+    this._viewerPose = null;
+    this._isolationMode.reset();
+    this._isolationCleanup.forEach((cleanup) => cleanup?.());
+    this._isolationCleanup = [];
 
     // Call parent cleanup
     super.dispose();

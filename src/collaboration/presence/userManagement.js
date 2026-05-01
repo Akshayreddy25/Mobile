@@ -2,28 +2,80 @@ import { generateUserId } from "@Utils/idGenerator.js";
 import { presence as log } from "@Utils/logger.js";
 import { config } from "@Core/config/clientConfig.js";
 import { authService } from "@Services/authService.js";
-import { getStoredMockUserId, getDefaultMockUser, getMockUser } from "@Config/mockUsers.js";
+import { getResolvedMockUser, getResolvedMockUserId } from "@Config/mockUsers.js";
 
-// Initialize or retrieve user ID
-let userId = localStorage.getItem("cia_user_id");
-if (!userId) {
+// Initialize or retrieve per-tab user ID from sessionStorage
+// IMPORTANT: sessionStorage is per-tab, so each tab gets DIFFERENT ID
+let userId = null;
+let tabOwnerId = null;
+
+try {
+  if (typeof window !== "undefined") {
+    const searchParams = new URLSearchParams(window.location.search);
+    const forceFreshInviteIdentity = searchParams.get("inviteFresh") === "1";
+
+    if (forceFreshInviteIdentity) {
+      sessionStorage.removeItem("cia_user_id");
+      sessionStorage.removeItem("cia_user_tab_owner");
+      sessionStorage.removeItem("cia_username");
+      sessionStorage.removeItem("cia_username_custom");
+    }
+
+    // Duplicated tabs can inherit both sessionStorage and window.name.
+    // Stamp a fresh CIA tab owner on each page load so every browser context
+    // gets a distinct presence identity after refresh/reopen.
+    window.name = `cia-tab-${generateUserId()}`;
+
+    tabOwnerId = window.name;
+    const storedOwner = sessionStorage.getItem("cia_user_tab_owner");
+    const storedUserId = sessionStorage.getItem("cia_user_id");
+
+    if (!storedUserId || storedOwner !== tabOwnerId) {
+      userId = generateUserId();
+      sessionStorage.setItem("cia_user_id", userId);
+      sessionStorage.setItem("cia_user_tab_owner", tabOwnerId);
+      console.log("[CIA] Generated new per-tab user ID:", userId);
+    } else {
+      userId = storedUserId;
+      console.log("[CIA] Retrieved existing per-tab user ID:", userId);
+    }
+  }
+} catch (e) {
+  // Fallback if sessionStorage fails
   userId = generateUserId();
-  localStorage.setItem("cia_user_id", userId);
-  log.debug("Generated new user ID:", userId);
-} else {
-  log.debug("Retrieved existing user ID:", userId);
+  console.log("[CIA] SessionStorage error, using generated ID:", userId);
 }
 
-// Display name (can be changed)
-let userName = localStorage.getItem("cia_username");
+if (!userId) {
+  userId = generateUserId();
+  console.log("[CIA] Fallback: Generated new user ID:", userId);
+}
+
+// Display name (can be changed, stored in sessionStorage for per-tab)
+let userName = sessionStorage.getItem("cia_username");
 let userColor = null;
 
+function hasCustomSessionIdentity() {
+  if (typeof window === "undefined") return false;
+  const stored = sessionStorage.getItem("cia_username");
+  const isCustom = sessionStorage.getItem("cia_username_custom") === "true";
+  return Boolean(stored && isCustom);
+}
+
+function isMockUserMode() {
+  return authService.isDevMode?.() ||
+    config.devBypassAuth === true ||
+    config.devBypassAuth === "true";
+}
+
+export function isDevPresenceMode() {
+  return isMockUserMode() || hasCustomSessionIdentity();
+}
+
 export function getUserId() {
-  const isDevMode =
-    config.devBypassAuth === true || config.devBypassAuth === "true";
-  if (isDevMode) {
-    const mockUserId = getStoredMockUserId();
-    return mockUserId || getDefaultMockUser().id;
+  // In local collaboration mode, use the sessionStorage ID for per-tab uniqueness
+  if (isMockUserMode() || hasCustomSessionIdentity()) {
+    return userId;  // sessionStorage-based, per-tab
   }
   const authUser = authService.getUser?.();
   if (authUser?.id) {
@@ -33,38 +85,32 @@ export function getUserId() {
 }
 
 export function getUserName() {
-  const isDevMode =
-    config.devBypassAuth === true || config.devBypassAuth === "true";
-  if (isDevMode) {
-    const mockUserId = getStoredMockUserId();
-    if (mockUserId) {
-      const mockUser = getMockUser(mockUserId);
-      if (mockUser) return mockUser.name;
-    }
-    return getDefaultMockUser().name;
+  // If user entered a name, use it
+  if (userName) {
+    return userName;
   }
+
+  // In dev mode, use short sessionStorage ID as display name (per-tab unique)
+  if (isMockUserMode()) {
+    // Show unique identifier per tab: "user-abc1d..."
+    return userId.substring(0, 16);
+  }
+
   const authUser = authService.getUser?.();
   if (authUser) {
     return (
       authUser.name ||
       authUser.username ||
-      authUser.email?.split("@")[0] ||
-      userName
+      authUser.email?.split("@")[0]
     );
   }
-  return userName;
+
+  return userId.substring(0, 16);  // Fallback to user id
 }
 
 export function getUserEmail() {
-  const isDevMode =
-    config.devBypassAuth === true || config.devBypassAuth === "true";
-  if (isDevMode) {
-    const mockUserId = getStoredMockUserId();
-    if (mockUserId) {
-      const mockUser = getMockUser(mockUserId);
-      if (mockUser) return mockUser.email;
-    }
-    return getDefaultMockUser().email;
+  if (isMockUserMode()) {
+    return getResolvedMockUser().email;
   }
   const authUser = authService.getUser?.();
   if (authUser?.email) {
@@ -75,7 +121,17 @@ export function getUserEmail() {
 
 // Check if username is set
 export function hasUserName() {
-  // return false; // Always return false to ensure modal prompt for now during tab testing
+  if (typeof window !== "undefined") {
+    const forceFreshInviteIdentity =
+      new URLSearchParams(window.location.search).get("inviteFresh") === "1";
+    if (forceFreshInviteIdentity) {
+      return false;
+    }
+  }
+
+  if (isMockUserMode()) {
+    return true;
+  }
   return !!userName;
 }
 
@@ -86,29 +142,50 @@ export function setUserName(name) {
 
   log.debug(`Username set: ${userName}`);
 
-  // Store for next time
-  localStorage.setItem("cia_username", userName);
+  // Store for this session/tab
+  sessionStorage.setItem("cia_username", userName);
+  sessionStorage.setItem("cia_username_custom", "true");
 }
 
 // Check if username exists, but DON'T block if it doesn't
 export async function setupUserName() {
-  // Try to load from localStorage
-  const stored = localStorage.getItem("cia_username");
+  if (isMockUserMode()) {
+    const stored = sessionStorage.getItem("cia_username");
+    const isCustom = sessionStorage.getItem("cia_username_custom") === "true";
+    if (stored && isCustom) {
+      userName = stored;
+      userColor = getUserColor();
+      log.debug(`Username loaded from custom dev session: ${userName}`);
+      return true;
+    }
+
+    const mockUser = getResolvedMockUser();
+    userName = mockUser.name;
+    userColor = getUserColor(mockUser.id);
+    sessionStorage.setItem("cia_username", userName);
+    sessionStorage.removeItem("cia_username_custom");
+    log.debug(`Username resolved from dev user: ${userName}`);
+    return true;
+  }
+
+  // Try to load from sessionStorage
+  const stored = sessionStorage.getItem("cia_username");
   if (stored) {
     userName = stored;
     userColor = getUserColor();
-    log.debug(`Username loaded from storage: ${userName}`);
+    log.debug(`Username loaded from session: ${userName}`);
     return true; // Username ready
   }
 
   // No username yet - React modal will handle it
-  log.debug(`No username in storage - modal will prompt`);
+  log.debug(`No username in session - modal will prompt`);
   return false; // Username not ready (but don't block)
 }
 
 // Allow changing username later
 export function changeUserName() {
-  localStorage.removeItem("cia_username");
+  sessionStorage.removeItem("cia_username");
+  sessionStorage.removeItem("cia_username_custom");
   userName = null;
   // Reload to show modal again
   window.location.reload();
@@ -116,8 +193,9 @@ export function changeUserName() {
 
 export function clearUserName() {
   userName = null;
-  localStorage.removeItem("cia_username");
-  log.debug("Username cleared from localStorage");
+  sessionStorage.removeItem("cia_username");
+  sessionStorage.removeItem("cia_username_custom");
+  log.debug("Username cleared from sessionStorage");
 }
 
 export function getUserColor(uid = null) {

@@ -24,6 +24,8 @@ import { config } from "@Core/config/clientConfig.js";
 import { sessionManager } from "@Core/session/sessionManager.js";
 import { apiClient } from "@Services/apiClient.js";
 import { BaseManager } from "@Core/data/managers/BaseManager.js";
+import ProvenanceManager from "@Collaboration/provenance/ProvenanceManager.js";
+import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 
 export class ViewConfigurationManager extends BaseManager {
   constructor(config = {}) {
@@ -37,6 +39,7 @@ export class ViewConfigurationManager extends BaseManager {
         "presenceChanged",
         "cameraChanged",
         "filterChanged",
+        "annotationChanged",
       ],
       logCategory: "viewConfig",
     });
@@ -54,6 +57,9 @@ export class ViewConfigurationManager extends BaseManager {
 
     // Track which views we're observing for link updates
     this._linkObservers = new Map(); // targetViewId -> Set of subscriberViewIds
+
+    // Track provenance debounces for high-frequency sliders
+    this._provenanceDebounceTimers = new Map();
 
     // Sync groups: property -> Map<hubViewId, Set<memberViewIds>>
     // Each property can have multiple independent sync groups
@@ -306,6 +312,13 @@ export class ViewConfigurationManager extends BaseManager {
   async createView(datasetId, viewConfig = {}) {
     const userId = getUserId();
     const userName = getUserName();
+    const resolvedProjectId =
+      viewConfig.projectId
+      || this._projectId
+      || sessionManager.getProjectId?.()
+      || sessionManager.getRoomId?.()
+      || config.defaultSessionId
+      || null;
 
     // Get default visualization state from handler if not provided
     let camera = viewConfig.camera || null;
@@ -327,7 +340,7 @@ export class ViewConfigurationManager extends BaseManager {
     // Prepare request body for server (using server's expected field names)
     const requestBody = {
       fileId: datasetId, // Server expects fileId, not datasetId
-      projectId: viewConfig.projectId || this._projectId,
+      projectId: resolvedProjectId,
       name: viewConfig.name || "Untitled View",
       description: viewConfig.description || "",
       camera,
@@ -608,11 +621,39 @@ export class ViewConfigurationManager extends BaseManager {
   // ===========================================================================
 
   /**
+   * Update entire view state directly (e.g., when restoring Time Travel snapshots)
+   * @param {string} viewId 
+   * @param {Object} updates 
+   */
+  updateView(viewId, updates) {
+    const view = this._viewConfigs.get(viewId);
+    if (!view) {
+      log.warn(`Cannot update view ${viewId}: not found`);
+      return;
+    }
+
+    // Apply updates using full parsing to prevent reference leaking
+    for (const [prop, value] of Object.entries(updates)) {
+      if (view[prop] !== undefined && prop !== 'id') {
+        view[prop] = typeof value === 'object' && value !== null
+          ? JSON.parse(JSON.stringify(value))
+          : value;
+      }
+    }
+    view.updatedAt = Date.now();
+
+    this._syncToServer(view);
+    this._emit("viewUpdated", view);
+    this._dispatchViewUpdateEvent(view);
+  }
+
+  /**
    * Rename a view
    * @param {string} viewId - The view to rename
    * @param {string} newName - The new name
    */
   renameView(viewId, newName) {
+    if (!this._checkPresenterLock()) return null;
     const view = this._viewConfigs.get(viewId);
     if (!view) {
       log.warn(`Cannot rename view ${viewId}: not found`);
@@ -625,6 +666,7 @@ export class ViewConfigurationManager extends BaseManager {
     log.debug(`View ${viewId} renamed to "${newName}"`);
 
     this._syncToServer(view);
+    this._commitProvenance(view, `Renamed view to "${newName}"`);
     this._emit("viewUpdated", view);
 
     // Also dispatch window event for components that listen to global events
@@ -716,11 +758,20 @@ export class ViewConfigurationManager extends BaseManager {
    * Add a filter to a view
    */
   addFilter(viewId, filter) {
+    if (!this._checkPresenterLock()) return null;
     const view = this._viewConfigs.get(viewId);
     if (!view) return null;
 
     const filterId = view.addFilter(filter);
     this._syncToServer(view);
+    this._commitProvenance(view, `Added ${filter.type || 'new'} filter`);
+    presenceSystem?.setActivity?.('filtering', `Added ${filter.type || 'Filter'}`, viewId);
+    this._emit("filterChanged", {
+      viewId,
+      action: "added",
+      filterId,
+      filter,
+    });
     return filterId;
   }
 
@@ -728,33 +779,53 @@ export class ViewConfigurationManager extends BaseManager {
    * Update a filter
    */
   updateFilter(viewId, filterId, updates) {
+    if (!this._checkPresenterLock()) return;
     const view = this._viewConfigs.get(viewId);
     if (!view) return;
 
     view.updateFilter(filterId, updates);
     this._syncToServer(view);
+    this._commitProvenanceDebounced(view, `Adjusted filter settings`);
+    presenceSystem?.setActivity?.('filtering', `Adjusting Filter`, viewId);
+    this._emit("filterChanged", {
+      viewId,
+      action: "updated",
+      filterId,
+      updates,
+    });
   }
 
   /**
    * Remove a filter
    */
   removeFilter(viewId, filterId) {
+    if (!this._checkPresenterLock()) return;
     const view = this._viewConfigs.get(viewId);
     if (!view) return;
 
     view.removeFilter(filterId);
     this._syncToServer(view);
+    this._commitProvenance(view, `Removed filter`);
+    presenceSystem?.setActivity?.('filtering', `Removed Filter`, viewId);
+    this._emit("filterChanged", {
+      viewId,
+      action: "removed",
+      filterId,
+    });
   }
 
   /**
    * Add a widget to a view
    */
   addWidget(viewId, widget) {
+    if (!this._checkPresenterLock()) return null;
     const view = this._viewConfigs.get(viewId);
     if (!view) return null;
 
     const widgetId = view.addWidget(widget);
     this._syncToServer(view);
+    this._commitProvenance(view, `Added ${widget.type || 'new'} widget`);
+    presenceSystem?.setActivity?.('measuring', `Added ${widget.type || 'Widget'}`, viewId);
     return widgetId;
   }
 
@@ -762,33 +833,44 @@ export class ViewConfigurationManager extends BaseManager {
    * Update a widget
    */
   updateWidget(viewId, widgetId, updates) {
+    if (!this._checkPresenterLock()) return;
     const view = this._viewConfigs.get(viewId);
     if (!view) return;
 
     view.updateWidget(widgetId, updates);
     this._syncToServer(view);
+    this._commitProvenanceDebounced(view, `Adjusted widget settings`);
+    presenceSystem?.setActivity?.('measuring', `Adjusting Widget`, viewId);
   }
 
   /**
    * Remove a widget
    */
   removeWidget(viewId, widgetId) {
+    if (!this._checkPresenterLock()) return;
     const view = this._viewConfigs.get(viewId);
     if (!view) return;
 
     view.removeWidget(widgetId);
     this._syncToServer(view);
+    this._commitProvenance(view, `Removed widget`);
+    presenceSystem?.setActivity?.('measuring', `Removed Widget`, viewId);
   }
 
   /**
    * Update annotation display settings
    */
   updateAnnotationDisplay(viewId, updates) {
+    if (!this._checkPresenterLock()) return;
     const view = this._viewConfigs.get(viewId);
     if (!view) return;
 
     view.updateAnnotationDisplay(updates);
     this._syncToServer(view);
+    this._emit("annotationChanged", {
+      viewId,
+      updates,
+    });
   }
 
   // ===========================================================================
@@ -1298,6 +1380,7 @@ export class ViewConfigurationManager extends BaseManager {
     });
 
     this._syncToServer(view);
+    this._commitProvenance(view, `Saved Snapshot: ${snapshot.name}`);
 
     return snapshot;
   }
@@ -1492,6 +1575,71 @@ export class ViewConfigurationManager extends BaseManager {
     } catch (error) {
       log.error(`Failed to sync presence for ${viewId}:`, error);
     }
+  }
+
+  // ===========================================================================
+  // PRIVATE: PROVENANCE (TEMPORAL GRAPH) HOOKS
+  // ===========================================================================
+
+  _commitProvenance(view, intent) {
+    try {
+      const userId = getUserId();
+      const userName = getUserName();
+      const user = { id: userId, name: userName };
+      
+      const latestNode = ProvenanceManager.getLatestNode(view.id);
+      const parentId = latestNode ? latestNode.id : null;
+      
+      const state = this._clientToServerFormat(view);
+      state.id = view.id; 
+      
+      ProvenanceManager.commitState(intent, state, user, parentId);
+      log.debug(`Saved Provenance Node: ${intent} [parent=${parentId}]`);
+    } catch (e) {
+      log.warn("Failed to commit provenance step:", e);
+    }
+  }
+
+  _commitProvenanceDebounced(view, intent, debounceMs = 1000) {
+    const key = `${view.id}-provenance-throttle`;
+    if (this._provenanceDebounceTimers.has(key)) {
+      clearTimeout(this._provenanceDebounceTimers.get(key));
+    }
+    
+    // Store latest intent locally to avoid race conditions capturing stale intents inside the closure
+    const timer = setTimeout(() => {
+      this._commitProvenance(view, intent);
+      this._provenanceDebounceTimers.delete(key);
+    }, debounceMs);
+    
+    this._provenanceDebounceTimers.set(key, timer);
+  }
+
+  // ===========================================================================
+  // PRIVATE: FLOOR CONTROL HOOKS (SOCIAL TRANSLUCENCE)
+  // ===========================================================================
+
+  _checkPresenterLock() {
+    if (!presenceSystem) return true;
+    
+    const users = presenceSystem.getOnlineUsers();
+    const presenter = users.find(u => u.role === 'presenter');
+    
+    // If no one is actively presenting, the floor is open
+    if (!presenter) return true;
+
+    const currentUserId = getUserId();
+    // If we are the presenter, we are free to edit
+    if (presenter.userId === currentUserId || presenter.id === currentUserId) return true;
+
+    // Floor is locked by someone else!
+    log.warn("Action blocked: Presenter lock is currently active.");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cia:toast", {
+        detail: { type: "warning", message: "A presenter is active. Analysis tools are locked." }
+      }));
+    }
+    return false;
   }
 
   // ===========================================================================

@@ -11,9 +11,15 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { ui as log } from "@Utils/logger.js";
-import { initializePhase3 } from "@Init/appInitializer.js";
+import {
+  initializePhase3,
+  getViewConfigurationManager,
+  getDatasetManager,
+} from "@Init/appInitializer.js";
 import { sessionManager } from "@Core/session/sessionManager.js";
 import { authService } from "@Services/authService.js";
+import { provenanceService } from "@Services/provenanceService.js";
+import { recordingCaptureService } from "@Services/recordingCaptureService.js";
 import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 
 // =============================================================================
@@ -121,12 +127,41 @@ const getInitialCanvasSize = () => {
   return saved ?? { rows: 3, cols: 3 };
 };
 
+function getDemoDatasetRequest() {
+  if (typeof window === "undefined") return null;
+
+  const params = new URLSearchParams(window.location.search);
+  const rawValue = params.get("demoDataset") || params.get("demoScene");
+  if (!rawValue) return null;
+
+  const normalized =
+    rawValue === "1" || rawValue === "true" ? "Bones.vtp" : rawValue;
+  const filename = normalized.toLowerCase().endsWith(".vtp")
+    ? normalized
+    : `${normalized}.vtp`;
+
+  return {
+    filename,
+    autoOpen: params.get("demoOpen") !== "0",
+  };
+}
+
+function isDemoScreenshotMode() {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return (
+    getDemoDatasetRequest() !== null ||
+    ["1", "true", "yes"].includes(params.get("demoPeople") || "")
+  );
+}
+
 // =============================================================================
 // MAIN APPLICATION COMPONENT
 // =============================================================================
 
 export function CIAWebApp({ username, userId, projectId }) {
   const { isVR } = useAdaptive();
+  const demoDatasetLoadedRef = useRef(false);
   // ===========================================================================
   // PHASE 3 INITIALIZATION
   // ===========================================================================
@@ -152,6 +187,14 @@ export function CIAWebApp({ username, userId, projectId }) {
     initPhase3();
   }, []);
 
+  useEffect(() => {
+    recordingCaptureService.initialize();
+
+    return () => {
+      recordingCaptureService.destroy();
+    };
+  }, []);
+
   const [workspaceRoomId, setWorkspaceRoomId] = useState(null);
 
   // ===========================================================================
@@ -170,6 +213,7 @@ export function CIAWebApp({ username, userId, projectId }) {
     workspaces,
     currentWorkspace,
     currentWorkspaceId,
+    isLoading: workspacesLoading,
     selectWorkspace,
     clearActiveWorkspace,
     createProjectWorkspace,
@@ -183,6 +227,111 @@ export function CIAWebApp({ username, userId, projectId }) {
   const [showCloseAllTabsConfirm, setShowCloseAllTabsConfirm] = useState(false);
   const [skipCloseAllTabsConfirm, setSkipCloseAllTabsConfirm] = useState(false);
   const workspaceTabsLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isDemoScreenshotMode()) return;
+    if (workspacesLoading || currentWorkspaceId) return;
+
+    const ensureDemoWorkspace = async () => {
+      try {
+        const preferredWorkspace = workspaces.find((ws) => ws.name === "My Workspace");
+        if (preferredWorkspace?.id) {
+          selectWorkspace(preferredWorkspace.id);
+          return;
+        }
+
+        const fallbackWorkspace = workspaces[0];
+        if (fallbackWorkspace?.id) {
+          selectWorkspace(fallbackWorkspace.id);
+          return;
+        }
+
+        if (createPersonalWorkspace) {
+          const created = await createPersonalWorkspace("My Workspace");
+          if (created?.id) {
+            selectWorkspace(created.id);
+          }
+        }
+      } catch (error) {
+        log.warn("Failed to auto-open demo workspace:", error);
+      }
+    };
+
+    ensureDemoWorkspace();
+  }, [
+    currentWorkspaceId,
+    createPersonalWorkspace,
+    selectWorkspace,
+    workspaces,
+    workspacesLoading,
+  ]);
+
+  useEffect(() => {
+    const request = getDemoDatasetRequest();
+    if (!request || demoDatasetLoadedRef.current) return;
+
+    const loadDemoDataset = async () => {
+      try {
+        const datasetManager = getDatasetManager();
+        if (!datasetManager) return;
+
+        demoDatasetLoadedRef.current = true;
+
+        const sourceUrl = `/vtp_files/${request.filename}`;
+        const demoDatasetId = `demo-${request.filename
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")}`;
+
+        let datasetId = demoDatasetId;
+        const existingDataset = datasetManager.getDataset?.(demoDatasetId);
+
+        if (!existingDataset) {
+          const response = await fetch(sourceUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to fetch demo dataset: ${response.status}`);
+          }
+
+          const blob = await response.blob();
+          const file = new File([blob], request.filename, {
+            type: "application/vnd.vtk.polydata+xml",
+          });
+
+          datasetId = await datasetManager.loadDataset(file, sourceUrl, {
+            serverId: demoDatasetId,
+            serverMetadata: {
+              uploadedBy: "demo-user",
+              uploadedAt: Date.now(),
+              source: "demo-local",
+              publicPath: sourceUrl,
+            },
+          });
+        }
+
+        if (request.autoOpen && currentWorkspaceId) {
+          try {
+            await viewLifecycleService.createAndPlaceView(
+              datasetId,
+              {},
+              {
+                name: request.filename.replace(/\.vtp$/i, ""),
+                instanceType: "vtk",
+              }
+            );
+          } catch (viewError) {
+            log.warn("Demo dataset loaded but view creation failed:", viewError);
+          }
+        }
+
+        toast.info(`Demo dataset ready: ${request.filename}`);
+      } catch (error) {
+        demoDatasetLoadedRef.current = false;
+        log.error("Failed to load demo dataset:", error);
+        toast.error(`Demo dataset failed: ${error.message}`);
+      }
+    };
+
+    loadDemoDataset();
+  }, [currentWorkspaceId]);
 
   // ===========================================================================
   // SERVER-SIDE PREFERENCES (persisted per-user, per-project)
@@ -1285,32 +1434,37 @@ export function CIAWebApp({ username, userId, projectId }) {
       // Create bookmark name with timestamp
       const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const snapshotName = `${view?.name || viewConfig.name} - ${timestamp}`;
+      const resolvedProjectId =
+        viewConfig.projectId
+        || sessionManager.getProjectId?.()
+        || sessionManager.getRoomId?.()
+        || null;
 
       // Get camera state from event or from view config
       const camera = cameraState || viewConfig.camera;
 
-      // Dispatch event to create bookmark (will be handled by BookmarksFiltersTab or a hook)
-      window.dispatchEvent(new CustomEvent('cia:create-bookmark', {
-        detail: {
+      if (resolvedProjectId) {
+        const result = await provenanceService.createSnapshot({
+          projectId: resolvedProjectId,
+          viewId,
           name: snapshotName,
           description: `Snapshot of "${view?.name || viewConfig.name}"`,
-          scope: 'personal',
-          view_config_id: viewId,
-          dataset_id: viewConfig.datasetId,
-          camera_state: camera,
-          filter_ids: viewConfig.filters?.map(f => f.id) || [],
-          tags: ['snapshot', 'auto-created'],
-        }
-      }));
+          actionIntent: "save_checkpoint",
+          metadata: {
+            source: "camera-button",
+            camera,
+          },
+        });
 
-      toast.success(`Snapshot saved: "${snapshotName}"`, {
-        actionLabel: 'View',
-        onAction: () => {
-          window.dispatchEvent(new CustomEvent('navigate:left-panel', {
-            detail: { tab: 'bookmarks-filters' }
-          }));
-        },
-      });
+        window.dispatchEvent(new CustomEvent('cia:analysis-snapshot-created', {
+          detail: result,
+        }));
+      } else {
+        toast.error('Unable to create snapshot: no active project found');
+        return;
+      }
+
+      toast.success(`Snapshot saved to Analysis Flow: "${snapshotName}"`);
     } catch (error) {
       log.error("Failed to create snapshot:", error);
       toast.error(`Failed to create snapshot: ${error.message}`);
@@ -1418,11 +1572,13 @@ export function CIAWebApp({ username, userId, projectId }) {
   // Listen for quick action events
   useEffect(() => {
     window.addEventListener('cia:view-snapshot', handleViewSnapshot);
+    window.addEventListener('cia:snapshot-view', handleViewSnapshot);
     window.addEventListener('cia:view-duplicate', handleViewDuplicate);
     window.addEventListener('cia:view-settings', handleViewSettings);
 
     return () => {
       window.removeEventListener('cia:view-snapshot', handleViewSnapshot);
+      window.removeEventListener('cia:snapshot-view', handleViewSnapshot);
       window.removeEventListener('cia:view-duplicate', handleViewDuplicate);
       window.removeEventListener('cia:view-settings', handleViewSettings);
     };
@@ -1744,6 +1900,7 @@ export function CIAWebApp({ username, userId, projectId }) {
                   roomId={currentRoomId}
                   roomName={currentRoomName}
                   availableRooms={availableRooms}
+                  onSwitchRoom={switchRoom}
                 />
               }
               // ─────────────────────────────────────────────────────────────

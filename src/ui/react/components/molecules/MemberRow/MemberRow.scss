@@ -110,6 +110,49 @@
     }
   }
 
+  &__activity {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: #f59e0b;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.25);
+    padding: 1px 6px;
+    border-radius: 10px;
+    width: fit-content;
+
+    svg {
+      flex-shrink: 0;
+    }
+  }
+
+  &__device {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: #60a5fa;
+    background: rgba(96, 165, 250, 0.12);
+    border: 1px solid rgba(96, 165, 250, 0.25);
+    padding: 1px 6px;
+    border-radius: 10px;
+    width: fit-content;
+  }
+
+  &__sync-warning {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: #f97316;
+    background: rgba(249, 115, 22, 0.12);
+    border: 1px solid rgba(249, 115, 22, 0.3);
+    padding: 1px 6px;
+    border-radius: 10px;
+    width: fit-content;
+  }
+
   &__status-message {
     font-size: 10px;
     color: var(--color-text-muted, #666);

@@ -475,13 +475,32 @@ export function useFilesTab({
   const handleUpload = useCallback(
     async (file) => {
       try {
-        await uploadFile({ file });
+        const uploadResult = await uploadFile({ file });
+
+        // Register the uploaded file with the client-side dataset manager
+        // so it shows up immediately in the Datasets tab without a reload.
+        if (uploadResult?.file?.id) {
+          await datasetManager.loadDataset(file, null, {
+            serverId: uploadResult.file.id,
+            serverMetadata: {
+              uploadedBy: uploadResult.file.uploaded_by,
+              uploadedAt: uploadResult.file.uploaded_at,
+              fileSize: uploadResult.file.file_size ?? file.size,
+              hash: uploadResult.file.hash,
+              pointCount: uploadResult.file.point_count,
+              cellCount: uploadResult.file.cell_count,
+              bounds: uploadResult.file.bounds,
+              dataArrays: uploadResult.file.data_arrays,
+            },
+          });
+        }
+
         refetch();
       } catch (err) {
         log.error("Upload failed:", err);
       }
     },
-    [uploadFile, refetch]
+    [uploadFile, refetch, datasetManager]
   );
 
   return {

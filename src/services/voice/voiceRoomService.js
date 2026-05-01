@@ -18,6 +18,7 @@ import { Room, RoomEvent, Track, ConnectionState } from "livekit-client";
 import { ws as log } from "@Utils/logger.js";
 import { config } from "@Core/config/clientConfig.js";
 import { authService } from "@Services/authService.js";
+import { sessionManager } from "@Core/session/sessionManager.js";
 
 /**
  * Connection status enum
@@ -63,7 +64,7 @@ class VoiceRoomService {
     // Auto-detect protocol based on page protocol to avoid mixed content issues
     const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:';
     const defaultLiveKitUrl = isSecure ? "wss://localhost:7880" : "ws://localhost:7880";
-    const defaultTokenUrl = isSecure ? "https://localhost:3002" : "http://localhost:3002";
+    const defaultTokenUrl = "/api/voice";
 
     this.config = {
       tokenServerUrl: config.liveKitTokenUrl || defaultTokenUrl,
@@ -112,16 +113,24 @@ class VoiceRoomService {
   async getToken(roomName, userName) {
     log.debug(`Fetching token for room: ${roomName}, user: ${userName}`);
 
-    const authToken = await authService.getAccessToken();
-    const headers = { "Content-Type": "application/json" };
-    if (authToken) {
-      headers.Authorization = `Bearer ${authToken}`;
+    const headers = await authService.buildRequestHeaders({
+      "Content-Type": "application/json",
+    });
+
+    // Include a per-browser userId when available so the token server
+    // can bind the LiveKit identity to this client in dev mode.
+    const body = { roomName, userName };
+    try {
+      const uid = sessionManager.getUserId();
+      if (uid) body.userId = uid;
+    } catch (e) {
+      // ignore if sessionManager not initialized
     }
 
     const response = await fetch(`${this.config.tokenServerUrl}/token`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ roomName, userName }),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) {

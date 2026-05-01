@@ -31,6 +31,7 @@ LIVEKIT_API_SECRET="${LIVEKIT_API_SECRET:-secret}"
 
 # Get project root directory
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LIVEKIT_CONFIG_FILE="${PROJECT_ROOT}/livekit.yaml"
 
 # Check if native livekit-server is available
 USE_NATIVE=false
@@ -50,7 +51,7 @@ if [ "$USE_NATIVE" = true ]; then
     else
         # Start in background
         cd "$PROJECT_ROOT"
-        nohup livekit-server --dev > /tmp/cia-livekit.log 2>&1 &
+        nohup livekit-server --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --rtc.enable_loopback_candidate > /tmp/cia-livekit.log 2>&1 &
         LIVEKIT_PID=$!
         echo $LIVEKIT_PID > /tmp/cia-livekit.pid
 
@@ -84,6 +85,22 @@ else
         exit 1
     fi
 
+    LIVEKIT_DOCKER_ARGS=(-d --name cia-livekit -p 7880:7880 -p 7881:7881 -p 7882:7882/udp)
+    if [ -f "$LIVEKIT_CONFIG_FILE" ]; then
+        LIVEKIT_DOCKER_ARGS+=(-v "${LIVEKIT_CONFIG_FILE}:/livekit.yaml" --config /livekit.yaml)
+        print_info "Using LiveKit config file: ${LIVEKIT_CONFIG_FILE}"
+    else
+        print_warning "No LiveKit config file found at ${LIVEKIT_CONFIG_FILE}; starting in pure --dev mode"
+    fi
+
+    DOCKER_NODE_IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
+    if [ -z "$DOCKER_NODE_IP" ]; then
+        DOCKER_NODE_IP="127.0.0.1"
+        print_warning "Could not determine host IP for Docker ICE candidates; falling back to ${DOCKER_NODE_IP}"
+    else
+        print_info "Using host IP for Docker ICE candidates: ${DOCKER_NODE_IP}"
+    fi
+
     # Check if LiveKit container already exists
     if docker ps -a --format '{{.Names}}' | grep -q '^cia-livekit$'; then
         if docker ps --format '{{.Names}}' | grep -q '^cia-livekit$'; then
@@ -92,27 +109,19 @@ else
             echo "Removing old LiveKit container..."
             docker rm cia-livekit
             echo "Creating and starting LiveKit container..."
-            docker run -d \
-                --name cia-livekit \
-                -p 7880:7880 \
-                -p 7881:7881 \
-                -p 7882:7882/udp \
-                -v "${PROJECT_ROOT}/livekit.yaml:/livekit.yaml" \
+            docker run "${LIVEKIT_DOCKER_ARGS[@]}" \
                 livekit/livekit-server:latest \
-                --config /livekit.yaml \
-                --dev
+                --dev \
+                --bind 0.0.0.0 \
+                --node-ip "$DOCKER_NODE_IP"
         fi
     else
         echo "Creating and starting LiveKit container..."
-        docker run -d \
-            --name cia-livekit \
-            -p 7880:7880 \
-            -p 7881:7881 \
-            -p 7882:7882/udp \
-            -v "${PROJECT_ROOT}/livekit.yaml:/livekit.yaml" \
+        docker run "${LIVEKIT_DOCKER_ARGS[@]}" \
             livekit/livekit-server:latest \
-            --config /livekit.yaml \
-            --dev
+            --dev \
+            --bind 0.0.0.0 \
+            --node-ip "$DOCKER_NODE_IP"
     fi
 
     # Wait for LiveKit to be ready

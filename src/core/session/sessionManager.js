@@ -115,11 +115,39 @@ class SessionManager {
 
   /*
    * Get current user ID
-   * Returns CIA Admin user ID if not set (for development)
-   * Note: System user (000001) is reserved for automated processes
+   * Returns a per-browser persistent id if not set, to avoid collisions between
+   * different browser windows/tabs in development setups without auth.
    */
   getUserId() {
-    return this.userId || "00000000-0000-0000-0000-000000000002";
+    // If a userId was explicitly set, return it.
+    if (this.userId) return this.userId;
+
+    // Try to load a per-browser persistent id from localStorage. This
+    // ensures different browser windows/tabs do not collide when no
+    // authentication is present.
+    try {
+      if (typeof window !== "undefined") {
+        // Use sessionStorage so each tab/window gets a distinct id
+        const stored = sessionStorage.getItem("cia_user_id");
+        if (stored) {
+          this.userId = stored;
+          return this.userId;
+        }
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+
+    // Generate a short random id and persist it for this tab/window
+    this.userId = generateShortId();
+    try {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("cia_user_id", this.userId);
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+    return this.userId;
   }
 
   /**
@@ -136,6 +164,14 @@ class SessionManager {
   setUserInfo(userId, email) {
     this.userId = userId;
     this.userEmail = email;
+    try {
+      if (typeof window !== "undefined") {
+        // Persist authenticated user id to sessionStorage to keep tab-scoped
+        sessionStorage.setItem("cia_user_id", userId);
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
     log.debug(`User info set: ${email} (${userId})`);
   }
 
@@ -164,6 +200,13 @@ class SessionManager {
     this.userEmail = null;
     this._cachedToken = null;
     localStorage.removeItem("cia_last_room");
+    try {
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("cia_user_id");
+      }
+    } catch (e) {
+      // ignore
+    }
   }
 
   /**
@@ -186,4 +229,13 @@ export const sessionManager = new SessionManager();
 // Convenience export for backward compatibility
 export function getRoomName() {
   return sessionManager.getRoomName();
+}
+
+function generateShortId() {
+  return (
+    "user-" +
+    Math.random().toString(36).slice(2, 10) +
+    "-" +
+    Date.now().toString(36).slice(-6)
+  );
 }

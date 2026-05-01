@@ -70,6 +70,18 @@ export function Bootstrap() {
     // Check if client-side dev bypass mode is enabled
     const isDevBypass = config.devBypassAuth === true || config.devBypassAuth === "true";
 
+    const hasFreshInviteParam = useCallback(() => {
+        if (typeof window === 'undefined') return false;
+        return new URLSearchParams(window.location.search).get('inviteFresh') === '1';
+    }, []);
+
+    const clearFreshInviteParam = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('inviteFresh');
+        window.history.replaceState({}, '', nextUrl.toString());
+    }, []);
+
     useEffect(() => {
         checkPrerequisites();
 
@@ -86,6 +98,7 @@ export function Bootstrap() {
             log.debug("Bootstrap: Checking server dev mode...");
             const serverDevMode = await authService.checkServerDevMode();
             setServerDevModeEnabled(serverDevMode);
+            setIsDevMode(serverDevMode);
             if (serverDevMode) {
                 log.info("Bootstrap: Server dev mode is enabled");
             }
@@ -107,7 +120,8 @@ export function Bootstrap() {
             }
 
             // Step 2: Get username from auth or existing storage
-            if (isAuthenticated && !isDevBypass) {
+            // In dev/mock mode we want the per-tab display name prompt to win.
+            if (isAuthenticated && !isDevBypass && !authService.isDevMode()) {
                 // Use name from auth token
                 const authUser = authService.getUser();
                 const authName = authUser?.name || authUser?.username || authUser?.email?.split('@')[0];
@@ -139,6 +153,13 @@ export function Bootstrap() {
             }
 
             // Step 3: Check for existing username (dev mode or fallback)
+            if (hasFreshInviteParam()) {
+                log.info("Bootstrap: Fresh invite detected, forcing collaborator name prompt");
+                setUsername('');
+                setBootstrapState('username');
+                return;
+            }
+
             if (hasUserName()) {
                 const existingName = getUserName();
                 log.info(`Bootstrap: Found existing username: ${existingName}`);
@@ -178,6 +199,7 @@ export function Bootstrap() {
 
         log.info(`Bootstrap: Setting username: ${trimmedName}`);
         setUserName(trimmedName);
+        clearFreshInviteParam();
         setBootstrapState('initializing');
         await runPhase2Initialization(trimmedName);
     }
@@ -193,6 +215,7 @@ export function Bootstrap() {
             const devName = devUser?.name || devUser?.username || 'Developer';
             setUserName(devName);
             setUsername(devName);
+            clearFreshInviteParam();
 
             setBootstrapState('initializing');
             await runPhase2Initialization(devName);

@@ -34,6 +34,7 @@ import { vtkImageCroppingFeature } from "@VTK/features/VTKImageCroppingFeature";
 import { vtkCleanPolyDataFeature } from "@VTK/features/VTKCleanPolyDataFeature";
 import { vtkOrientationWidget, ORIENTATION_STYLES } from "@VTK/widgets/orientation/VTKOrientationWidget";
 import { vtkInstanceCursors } from "@VTK/collaboration/VTKInstanceCursors.js";
+import { vrFrustumRenderer } from "@VTK/collaboration/VRFrustumRenderer.js";
 import { getViewConfigurationManager } from "@Init/appInitializer.js";
 import { syncCameraToYjs } from "@Collaboration/yjs/yjsSetup.js";
 import { getUserId } from "@Collaboration/presence/userManagement.js";
@@ -48,6 +49,7 @@ import {
 import { vrManager } from "@Core/vr/VRManager.js";
 import { VRControllerRenderer } from "@Core/vr/VRControllerRenderer.js";
 import { vrControllers } from "@VTK/vr/VTKVRController.js";
+import { vrAvatarSystem } from "@VTK/vr/VTKVRAvatars.js";
 import {
   updateCursorWorldPosition,
   clearCursorWorldPosition,
@@ -361,7 +363,8 @@ export class VTKInstanceHandler extends InstanceTypeHandler {
     vtkOrientationWidget.cleanup(instanceId);
 
     vtkInstanceCursors.cleanupInstance(instanceId);
-    log.debug(`Cursors cleaned up for ${instanceId}`);
+    vrFrustumRenderer.destroyInstance?.(instanceId);
+    log.debug(`Cursors & Frustums cleaned up for ${instanceId}`);
 
     // Clean up cursor event listeners
     if (instanceData._cursorHandlers && instanceData.container) {
@@ -753,6 +756,14 @@ export class VTKInstanceHandler extends InstanceTypeHandler {
       log.trace(
         `instanceData.sceneObjects is now:`,
         instanceData.sceneObjects ? "assigned" : "STILL NULL!"
+      );
+      
+      // Initialize Asymmetric Camera Frustums!
+      vrFrustumRenderer.setupInstance(
+        instanceData.instanceId,
+        instanceData.container,
+        pipelineObjects,
+        instanceData.viewConfigId
       );
     }
 
@@ -4173,6 +4184,7 @@ console.log('Tools:', tools);
 
     // Initialize controllers for this instance
     vrControllers.initialize(instanceId, sceneObjects, xrSession);
+    vrAvatarSystem.initialize(instanceId, sceneObjects);
 
     // Store VR data on instance
     instanceData.vrData = vrData;
@@ -4303,6 +4315,7 @@ console.log('Tools:', tools);
 
     // Clean up controllers
     vrControllers.cleanup(instanceId);
+    vrAvatarSystem.cleanup(instanceId);
 
     // Restore original camera state
     if (sceneObjects?.camera && vrData.originalCameraState) {

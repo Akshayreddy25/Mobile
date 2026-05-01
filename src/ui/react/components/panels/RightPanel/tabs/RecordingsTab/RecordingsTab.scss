@@ -14,7 +14,9 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow: hidden;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 
   &__header {
     flex-shrink: 0;
@@ -22,11 +24,10 @@
   }
 
   &__list {
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
   }
 
   &__error {
@@ -73,6 +74,59 @@
     &:hover {
       color: $color-text-secondary;
       background: rgba(255, 255, 255, 0.05);
+    }
+  }
+
+  &__playback-workspace {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+    max-height: min(68vh, 640px);
+    margin: $spacing-sm;
+    padding: $spacing-md;
+    border-radius: $radius-lg;
+    border: 1px solid rgba($color-accent-red, 0.22);
+    background: linear-gradient(
+      180deg,
+      rgba($color-accent-red, 0.08) 0%,
+      rgba(255, 255, 255, 0.03) 100%
+    );
+    overflow: hidden;
+  }
+
+  &__playback-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-sm;
+    margin-bottom: $spacing-md;
+  }
+
+  &__playback-header-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-sm;
+    font-size: 12px;
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  &__playback-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid $color-border-default;
+    border-radius: $radius-sm;
+    background: rgba(255, 255, 255, 0.05);
+    color: $color-text-muted;
+    cursor: pointer;
+
+    &:hover {
+      color: $color-text-primary;
+      background: rgba(255, 255, 255, 0.09);
     }
   }
 }
@@ -349,8 +403,6 @@
 // =============================================================================
 
 .recordings-list {
-  flex: 1;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: $spacing-sm;
@@ -511,6 +563,8 @@
     background: rgba(255, 255, 255, 0.1);
     border-radius: 2px;
     margin: 0 $spacing-xs;
+    cursor: pointer;
+    overflow: hidden;
   }
 
   &__progress-bar {
@@ -518,6 +572,7 @@
     height: 100%;
     background: $color-accent-red;
     border-radius: 2px;
+    transition: width $transition-fast linear;
   }
 
   &__progress-time {
@@ -525,6 +580,124 @@
     color: $color-text-muted;
     font-family: "SF Mono", monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  &__playback-status {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-sm;
+    margin-bottom: $spacing-sm;
+    font-size: 10px;
+    color: $color-text-muted;
+  }
+
+  &__playback-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-sm;
+    margin-bottom: $spacing-sm;
+    padding: $spacing-sm;
+    border: 1px solid rgba($color-accent-red, 0.18);
+    border-radius: $radius-sm;
+    background: rgba($color-accent-red, 0.05);
+  }
+
+  &__playback-summary-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  &__playback-summary-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  &__playback-summary-detail {
+    font-size: 10px;
+    color: $color-text-secondary;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__playback-summary-time {
+    font-size: 9px;
+    color: $color-text-muted;
+    font-family: "SF Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  &__playback-current {
+    margin-bottom: $spacing-sm;
+    padding: $spacing-sm;
+    border: 1px solid rgba($color-accent-red, 0.2);
+    border-radius: $radius-sm;
+    background: rgba($color-accent-red, 0.06);
+  }
+
+  &__playback-current-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: $color-text-muted;
+    margin-bottom: 2px;
+  }
+
+  &__playback-current-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: $color-text-primary;
+    margin-bottom: 2px;
+  }
+
+  &__playback-current-detail {
+    font-size: 10px;
+    color: $color-text-secondary;
+  }
+
+  &__event-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: $spacing-sm;
+  }
+
+  &__event-item {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: 2px $spacing-sm;
+    padding: 6px 8px;
+    border-radius: $radius-sm;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid transparent;
+
+    &--active {
+      border-color: rgba($color-accent-red, 0.3);
+      background: rgba($color-accent-red, 0.08);
+    }
+  }
+
+  &__event-time {
+    grid-row: span 2;
+    font-size: 10px;
+    font-family: "SF Mono", monospace;
+    color: $color-text-muted;
+    align-self: center;
+  }
+
+  &__event-name {
+    font-size: 10px;
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  &__event-detail {
+    font-size: 9px;
+    color: $color-text-secondary;
   }
 
   &__actions {
@@ -581,6 +754,214 @@
         color: $color-accent-red;
       }
     }
+  }
+}
+
+.recording-playback-modal.modal {
+  max-width: min(960px, 92vw);
+}
+
+.recording-playback-modal {
+  &__content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: $spacing-lg;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  &__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-sm;
+  }
+
+  &__meta-item {
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid $color-border-default;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 11px;
+    color: $color-text-secondary;
+  }
+
+  &__hero {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-lg;
+    align-items: flex-start;
+    padding: $spacing-md;
+    border-radius: $radius-md;
+    border: 1px solid rgba($color-accent-red, 0.18);
+    background: rgba($color-accent-red, 0.06);
+  }
+
+  &__current {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  &__label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: $color-text-muted;
+  }
+
+  &__title {
+    font-size: 18px;
+    font-weight: 700;
+    color: $color-text-primary;
+  }
+
+  &__detail {
+    font-size: 13px;
+    color: $color-text-secondary;
+  }
+
+  &__counter {
+    font-size: 12px;
+    color: $color-text-muted;
+    font-family: "SF Mono", monospace;
+    white-space: nowrap;
+  }
+
+  &__controls {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-md;
+    border-radius: $radius-md;
+    background: rgba(0, 0, 0, 0.14);
+    border: 1px solid $color-border-default;
+  }
+
+  &__control-btn {
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid $color-border-default;
+    border-radius: $radius-sm;
+    color: $color-text-muted;
+
+    &--play {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: rgba($color-accent-red, 0.16);
+      border-color: rgba($color-accent-red, 0.35);
+      color: $color-accent-red;
+    }
+  }
+
+  &__progress {
+    flex: 1;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+    overflow: hidden;
+  }
+
+  &__progress-bar {
+    height: 100%;
+    background: $color-accent-red;
+    border-radius: inherit;
+    transition: width $transition-fast linear;
+  }
+
+  &__time {
+    font-size: 11px;
+    color: $color-text-muted;
+    font-family: "SF Mono", monospace;
+    white-space: nowrap;
+  }
+
+  &__events {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: $spacing-sm;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  &__events-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  &__loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: $color-text-muted;
+  }
+
+  &__empty {
+    padding: $spacing-lg;
+    border-radius: $radius-md;
+    border: 1px dashed $color-border-default;
+    color: $color-text-muted;
+    text-align: center;
+  }
+
+  &__event-list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: $spacing-sm;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+  }
+
+  &__event-item {
+    display: grid;
+    grid-template-columns: 68px 1fr;
+    gap: 4px $spacing-md;
+    padding: $spacing-sm $spacing-md;
+    border-radius: $radius-md;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid transparent;
+
+    &--active {
+      border-color: rgba($color-accent-red, 0.32);
+      background: rgba($color-accent-red, 0.1);
+      box-shadow: 0 0 0 1px rgba($color-accent-red, 0.12);
+    }
+  }
+
+  &__event-time {
+    grid-row: span 2;
+    align-self: center;
+    font-size: 11px;
+    color: $color-text-muted;
+    font-family: "SF Mono", monospace;
+  }
+
+  &__event-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  &__event-detail {
+    font-size: 11px;
+    color: $color-text-secondary;
   }
 }
 

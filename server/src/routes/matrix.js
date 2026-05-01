@@ -408,8 +408,8 @@ router.post('/rooms/join', async (req, res, next) => {
 
     // Create CIA Web room
     const roomResult = await client.query(
-      `INSERT INTO rooms (project_id, name, description, room_type, is_public, created_by)
-       VALUES ($1, $2, $3, 'breakout', true, $4)
+      `INSERT INTO rooms (project_id, name, description, room_type, is_main, is_public, created_by)
+       VALUES ($1, $2, $3, 'breakout', NULL, true, $4)
        RETURNING *`,
       [projectId, roomName, roomTopic, userId]
     );

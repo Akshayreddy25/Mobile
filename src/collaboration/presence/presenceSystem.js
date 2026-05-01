@@ -7,9 +7,14 @@ import {
   getUserId,
   getUserName,
   getUserColor,
+  isDevPresenceMode,
 } from "@Collaboration/presence/userManagement.js";
 import { awareness } from "@Collaboration/yjs/yjsSetup.js";
 import { presence as log } from "@Utils/logger.js";
+import {
+  detectDeviceProfile,
+  detectXrCapability,
+} from "@Collaboration/presence/deviceProfile.js";
 
 // Store the current room and workspace IDs
 // These are updated by the RoomSelector and WorkspaceSelector components
@@ -26,10 +31,17 @@ class PresenceSystem {
     this.workspaceChangeListeners = [];
     this.heartbeatInterval = null;
     this._initialized = false;
+    this._activityTimeout = null;
+    this._activityClearMs = 6000;
+    this._presenterLockTimeoutMs = 30000;
 
     // Store handler references for cleanup
     this.presenceChangeHandler = null;
     this.beforeUnloadHandler = null;
+
+    // Debounce to prevent notification loops
+    this._notifyTimeout = null;
+    this._notifyDebounceMs = 100;  // Batch notifications within 100ms
   }
 
   /**
@@ -42,21 +54,44 @@ class PresenceSystem {
       return;
     }
 
-    const userId = getUserId();
+    let userId = getUserId();
     const userName = getUserName();
 
-    if (!userId || !userName) {
-      log.error("Cannot initialize presence without user ID and name");
+    // CRITICAL: Ensure userId is never empty
+    if (!userId || userId === "null" || userId === "undefined") {
+      console.error("[CIA] userId is invalid! Forcing new one.");
+      userId = "user-" + Math.random().toString(36).substring(2, 15) + Date.now();
+      // Try to store it for consistency
+      try {
+        if (typeof window !== "undefined" && window.sessionStorage) {
+          window.sessionStorage.setItem("cia_user_id", userId);
+        }
+      } catch (e) {
+        console.error("[CIA] Failed to store userId:", e);
+      }
+    }
+
+    if (!userName) {
+      log.error("Cannot initialize presence without user name");
       return;
     }
 
+    console.log("[CIA] Presence init: userId=" + userId + ", userName=" + userName);
+
     // Set initial presence
+    const deviceProfile = detectDeviceProfile();
     this.localPresence = {
       userId: userId,
       userName: userName,
       userColor: getUserColor(),
       status: "active",
       cursor: null,
+      activity: null,
+      focusedViewId: null,
+      focusedViewName: null,
+      deviceType: deviceProfile.deviceType,
+      deviceLabel: deviceProfile.deviceLabel,
+      capabilities: deviceProfile.capabilities,
       joinedAt: Date.now(),
       lastSeen: Date.now(),
       // Room and workspace tracking (Space Navigation system)
@@ -67,10 +102,29 @@ class PresenceSystem {
       voiceRoomId: null,
       isMuted: false,
       isSpeaking: false,
+      // Social Translucence
+      role: "viewer", // "viewer", "editor", "presenter"
+      handRaised: false,
+      handRaisedAt: null,
+      presenterClaimedAt: null,
     };
+
+    // DEBUG: Log what we're broadcasting
+    console.log("[CIA] Presence init: userId=" + userId + ", userName=" + userName);
 
     // Set local presence state in awareness
     this.awareness.setLocalState(this.localPresence);
+
+    // Upgrade device profile if XR is supported
+    detectXrCapability().then((xrProfile) => {
+      if (!xrProfile) return;
+      this.setPresence({
+        deviceType: xrProfile.deviceType,
+        deviceLabel: xrProfile.deviceLabel,
+        capabilities: xrProfile.capabilities,
+        xrCapable: xrProfile.xrCapable,
+      });
+    });
 
     // Listen for presence changes from other users
     // Using arrow function to make argument passing explicit
@@ -138,6 +192,230 @@ class PresenceSystem {
     log.debug("Status update:", status);
     this.setPresence({ status, lastSeen: Date.now() });
     this.notifyStatusListeners(status);
+  }
+
+  /**
+   * Clear current activity badge
+   */
+  clearActivity() {
+    if (this._activityTimeout) {
+      clearTimeout(this._activityTimeout);
+      this._activityTimeout = null;
+    }
+    this.setPresence({ activity: null });
+  }
+
+  /**
+   * Track focused view for attribution
+   */
+  setFocusedView(viewId, viewName = null) {
+    this.setPresence({
+      focusedViewId: viewId || null,
+      focusedViewName: viewName || null,
+    });
+  }
+
+  /**
+   * Clear focused view if it matches the given view
+   */
+  clearFocusedViewIf(viewId) {
+    if (this.localPresence?.focusedViewId === viewId) {
+      this.setFocusedView(null, null);
+    }
+  }
+
+  // ==========================================================================
+  // SOCIAL TRANSLUCENCE LOGIC
+  // ==========================================================================
+
+  /**
+   * Set the user's role
+   * @param {string} role - e.g., "viewer", "presenter", "editor"
+   */
+  setRole(role) {
+    if (role === "presenter") {
+      return this.requestPresenterRole();
+    }
+
+    if (this.localPresence?.role === "presenter") {
+      return this.releasePresenterRole(role);
+    }
+
+    this.setPresence({ role, presenterClaimedAt: null });
+    return { granted: true, role };
+  }
+
+  /**
+   * Set or clear the "hand raised" state
+   * @param {boolean} isRaised 
+   */
+  setHandRaised(isRaised) {
+    this.setPresence({
+      handRaised: isRaised,
+      handRaisedAt: isRaised ? Date.now() : null,
+    });
+  }
+
+  /**
+   * Toggle the hand-raised state and return the resulting value.
+   */
+  toggleHandRaised() {
+    const nextValue = !this.localPresence?.handRaised;
+    this.setHandRaised(nextValue);
+    return nextValue;
+  }
+
+  /**
+   * Set the user's current activity badge.
+   * Supports either setActivity({ type, label, viewId }) or setActivity(type, label, viewId).
+   */
+  setActivity(typeOrActivity, label = null, viewId = null) {
+    if (!typeOrActivity) {
+      this.clearActivity();
+      return;
+    }
+
+    const normalized =
+      typeof typeOrActivity === "object"
+        ? {
+            type: typeOrActivity.type || "activity",
+            label:
+              typeOrActivity.label || typeOrActivity.type || "Activity",
+            viewId: typeOrActivity.viewId || null,
+            updatedAt: Date.now(),
+          }
+        : {
+            type: typeOrActivity,
+            label: label || typeOrActivity || "Activity",
+            viewId,
+            updatedAt: Date.now(),
+          };
+
+    this.setPresence({ activity: normalized });
+
+    if (this._activityTimeout) {
+      clearTimeout(this._activityTimeout);
+    }
+
+    this._activityTimeout = setTimeout(() => {
+      this.clearActivity();
+    }, this._activityClearMs);
+  }
+
+  /**
+   * Return the active presenter for the current room/workspace scope.
+   */
+  getActivePresenter(roomId = currentRoomId) {
+    const now = Date.now();
+    const users = this.getOnlineUsers().filter((user) => {
+      if (user.role !== "presenter") return false;
+      if (roomId && user.roomId && user.roomId !== roomId) return false;
+      return now - (user.lastSeen || 0) <= this._presenterLockTimeoutMs;
+    });
+
+    users.sort((left, right) => {
+      const leftClaim = left.presenterClaimedAt || left.joinedAt || 0;
+      const rightClaim = right.presenterClaimedAt || right.joinedAt || 0;
+      if (leftClaim !== rightClaim) return leftClaim - rightClaim;
+      return `${left.userId || left.id}`.localeCompare(`${right.userId || right.id}`);
+    });
+
+    return users[0] || null;
+  }
+
+  /**
+   * Whether the current user can edit shared analysis state.
+   */
+  canEditSharedState(userId = getUserId(), roomId = currentRoomId) {
+    const presenter = this.getActivePresenter(roomId);
+    if (!presenter) return true;
+    return presenter.userId === userId || presenter.id === userId;
+  }
+
+  /**
+   * Attempt to acquire the presenter lock for the current room.
+   */
+  requestPresenterRole(options = {}) {
+    const presenter = this.getActivePresenter(options.roomId);
+    const currentUserId = getUserId();
+
+    if (
+      presenter &&
+      presenter.userId !== currentUserId &&
+      presenter.id !== currentUserId
+    ) {
+      return {
+        granted: false,
+        reason: "presenter-active",
+        presenter,
+      };
+    }
+
+    this.setPresence({
+      role: "presenter",
+      presenterClaimedAt: Date.now(),
+      handRaised: false,
+      handRaisedAt: null,
+    });
+
+    return {
+      granted: true,
+      presenter: {
+        ...this.localPresence,
+        role: "presenter",
+      },
+    };
+  }
+
+  /**
+   * Release the presenter lock and transition into the requested fallback role.
+   */
+  releasePresenterRole(nextRole = "viewer") {
+    this.setPresence({
+      role: nextRole,
+      presenterClaimedAt: null,
+    });
+    return {
+      granted: true,
+      role: nextRole,
+    };
+  }
+
+  /**
+   * Return all raised hands sorted by request time.
+   */
+  getRaisedHands(roomId = currentRoomId) {
+    return this.getOnlineUsers()
+      .filter((user) => {
+        if (!user.handRaised) return false;
+        if (roomId && user.roomId && user.roomId !== roomId) return false;
+        return true;
+      })
+      .sort((left, right) => {
+        const leftTime = left.handRaisedAt || left.lastSeen || 0;
+        const rightTime = right.handRaisedAt || right.lastSeen || 0;
+        return leftTime - rightTime;
+      });
+  }
+
+  _reconcilePresenterState() {
+    if (!this.localPresence) return;
+
+    const presenter = this.getActivePresenter(this.localPresence.roomId);
+    const currentUserId = getUserId();
+    const weArePresenter = this.localPresence.role === "presenter";
+
+    if (
+      weArePresenter &&
+      presenter &&
+      presenter.userId !== currentUserId &&
+      presenter.id !== currentUserId
+    ) {
+      this.setPresence({
+        role: "viewer",
+        presenterClaimedAt: null,
+      });
+    }
   }
 
   // ==========================================================================
@@ -305,13 +583,20 @@ class PresenceSystem {
     }
 
     const currentUserId = getUserId();
-    // Use a Map to deduplicate by userId, keeping the most recent entry
+    const currentUserName = getUserName();
+    const isDevMode = isDevPresenceMode();
+    
+    // Use a Map to deduplicate users. In dev mode, allow separate local
+    // collaborators with copied auth fallback users to appear independently.
     const userMap = new Map();
 
     // awareness.getStates() returns a Map of clientId → state
     this.awareness.getStates().forEach((state, clientId) => {
       if (state && state.userId) {
-        const existingUser = userMap.get(state.userId);
+        const dedupeKey = isDevMode
+          ? `${state.userId}:${state.userName || clientId}`
+          : state.userId;
+        const existingUser = userMap.get(dedupeKey);
 
         // Keep the entry with the most recent lastSeen timestamp
         // This ensures we show the most active tab's state
@@ -319,10 +604,14 @@ class PresenceSystem {
           !existingUser ||
           (state.lastSeen || 0) > (existingUser.lastSeen || 0)
         ) {
-          userMap.set(state.userId, {
+          userMap.set(dedupeKey, {
             clientId,
             ...state,
-            isYou: state.userId === currentUserId,
+            isYou: isDevMode
+              ? clientId === this.awareness.clientID ||
+                (state.userId === currentUserId &&
+                  state.userName === currentUserName)
+              : state.userId === currentUserId,
           });
         }
       }
@@ -369,16 +658,26 @@ class PresenceSystem {
       log.debug("Users updated:", updated.length, "users");
     }
 
-    // CRITICAL: Always get fresh user list and notify ALL listeners
-    const users = this.getOnlineUsers();
-    log.debug(
-      "Broadcasting to",
-      this.presenceListeners.length,
-      "listeners with",
-      users.length,
-      "users"
-    );
-    this.notifyPresenceListeners(users);
+    // DEBOUNCE: Batch notifications to prevent React infinite loops
+    // Clear pending timeout
+    if (this._notifyTimeout) {
+      clearTimeout(this._notifyTimeout);
+    }
+
+    // Schedule notification with debounce
+    this._notifyTimeout = setTimeout(() => {
+      this._notifyTimeout = null;
+      this._reconcilePresenterState();
+      const users = this.getOnlineUsers();
+      log.debug(
+        "Broadcasting to",
+        this.presenceListeners.length,
+        "listeners with",
+        users.length,
+        "users"
+      );
+      this.notifyPresenceListeners(users);
+    }, this._notifyDebounceMs);
   }
 
   /**
@@ -527,6 +826,12 @@ class PresenceSystem {
 
     // Stop heartbeat
     this.stopHeartbeat();
+
+    // Clear notify timeout
+    if (this._notifyTimeout) {
+      clearTimeout(this._notifyTimeout);
+      this._notifyTimeout = null;
+    }
 
     // Remove our presence from awareness
     if (this.awareness) {

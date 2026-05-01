@@ -1,8 +1,6 @@
 // src/core/vr/VRIsolationMode.js
 // Manages room-scale isolation mode for deep VR analysis
-//
-// STUB: Structure only, implementation deferred per DEC-014
-//
+
 // Isolation Mode:
 // - Pull single view to room-scale
 // - User can physically walk around the 3D model
@@ -42,6 +40,10 @@ export class VRIsolationMode {
     // Transition state
     this._isTransitioning = false;
     this._transitionProgress = 0;
+    this._transitionTimer = null;
+    this._gridState = null;
+    this._viewBounds = { width: 1.6, height: 1.0, depth: 0.15 };
+    this._projectedDesktopCursors = new Map();
 
     // Event listeners
     this._listeners = {
@@ -63,84 +65,114 @@ export class VRIsolationMode {
    * @param {Object} options - Isolation options
    */
   isolateView(viewConfig, options = {}) {
-    log.debug(
-      `VRIsolationMode.isolateView(${viewConfig.id}) - STUB: Not fully implemented`
-    );
+    if (!viewConfig?.id) {
+      throw new Error("VRIsolationMode.isolateView requires a valid view configuration");
+    }
 
-    // TODO: Full implementation
-    // 1. Store current grid state for return
-    // 2. Animate view scaling up
-    // 3. Fade out other views
-    // 4. Center model in play space
-    // 5. Enable room-scale tracking
-    // 6. Set up hand/controller interactions
+    this._clearTransitionTimer();
 
+    const transitionMs = options.transitionMs ?? 500;
+    const nextPosition = {
+      x: options.x ?? 0,
+      y: options.y ?? this._modelHeight,
+      z: options.z ?? -1.5,
+    };
+    const nextRotation = options.rotation || { x: 0, y: 0, z: 0, w: 1 };
+    const bounds = this._deriveViewBounds(viewConfig, options);
+
+    this._gridState = options.gridState || {
+      hiddenViewIds: Array.isArray(options.hiddenViewIds) ? [...options.hiddenViewIds] : [],
+      previousViewId: this._isolatedViewId,
+      previousTransform: this.getModelTransform(),
+    };
     this._isolatedViewId = viewConfig.id;
     this._isolatedViewConfig = viewConfig;
     this._currentScale = options.scale || this._defaultScale;
-
-    // Calculate initial position (in front of user, at comfortable height)
-    this._modelPosition = {
-      x: options.x || 0,
-      y: options.y || this._modelHeight,
-      z: options.z || -1.5, // 1.5m in front
-    };
+    this._modelPosition = nextPosition;
+    this._modelRotation = { ...nextRotation };
+    this._viewBounds = bounds;
+    this._projectedDesktopCursors.clear();
 
     this._emit("transitionStart", {
       viewId: viewConfig.id,
       type: "enter",
+      transitionMs,
+      bounds,
+      transform: this.getModelTransform(),
     });
+    this._emit("scaleChanged", { scale: this._currentScale });
+    this._emit("positionChanged", { position: this._modelPosition });
 
-    // Simulate transition
     this._isTransitioning = true;
-    setTimeout(() => {
+    this._transitionTimer = setTimeout(() => {
       this._isTransitioning = false;
+      this._transitionProgress = 1;
       this._emit("transitionEnd", {
         viewId: viewConfig.id,
         type: "enter",
+        bounds,
+        transform: this.getModelTransform(),
       });
-    }, 500);
+      this._transitionTimer = null;
+    }, transitionMs);
 
     log.debug(`Isolated view: ${viewConfig.id} at scale ${this._currentScale}`);
+    return this.getState();
   }
 
   /**
    * Return to grid view
    */
   returnToGrid() {
-    log.debug("VRIsolationMode.returnToGrid() - STUB: Not fully implemented");
-
     if (!this._isolatedViewId) {
       log.warn("Not in isolation mode");
-      return;
+      return this.getState();
     }
 
-    // TODO: Full implementation
-    // 1. Animate view scaling down
-    // 2. Fade in grid views
-    // 3. Return to grid tracking mode
+    this._clearTransitionTimer();
 
     const viewId = this._isolatedViewId;
+    const transitionMs = 350;
+    const previousGridState = this._gridState;
 
     this._emit("transitionStart", {
       viewId,
       type: "exit",
+      transitionMs,
+      gridState: previousGridState,
     });
 
-    // Simulate transition
     this._isTransitioning = true;
-    setTimeout(() => {
+    this._transitionTimer = setTimeout(() => {
       this._isolatedViewId = null;
       this._isolatedViewConfig = null;
       this._isTransitioning = false;
+      this._transitionProgress = 0;
+      this._projectedDesktopCursors.clear();
+
+      const previousTransform = previousGridState?.previousTransform;
+      if (previousTransform) {
+        this._modelPosition = { ...previousTransform.position };
+        this._modelRotation = { ...previousTransform.rotation };
+        this._currentScale = previousTransform.scale?.x || this._defaultScale;
+      } else {
+        this.resetPosition();
+        this._currentScale = this._defaultScale;
+      }
+      this._gridState = null;
 
       this._emit("transitionEnd", {
         viewId,
         type: "exit",
+        transform: this.getModelTransform(),
       });
-    }, 500);
+      this._emit("scaleChanged", { scale: this._currentScale });
+      this._emit("positionChanged", { position: this._modelPosition });
+      this._transitionTimer = null;
+    }, transitionMs);
 
     log.debug("Returning to grid view");
+    return this.getState();
   }
 
   // ===========================================================================
@@ -214,22 +246,27 @@ export class VRIsolationMode {
    * @returns {Object} - { x, y, z } world position for the cursor dot
    */
   projectDesktopCursor(userId, screenPos, viewBounds) {
-    log.trace(
-      "VRIsolationMode.projectDesktopCursor() - STUB: Not fully implemented"
-    );
+    if (!userId || !screenPos) {
+      return null;
+    }
 
-    // TODO: Full implementation
-    // 1. Map screen position to view-local position
-    // 2. Cast ray through the 3D model
-    // 3. Return intersection point or projected point on view plane
+    const bounds = this._deriveViewBounds(this._isolatedViewConfig, viewBounds || {});
+    const clampedX = Math.min(Math.max(screenPos.x ?? 0.5, 0), 1);
+    const clampedY = Math.min(Math.max(screenPos.y ?? 0.5, 0), 1);
+    const scaledWidth = bounds.width * this._currentScale;
+    const scaledHeight = bounds.height * this._currentScale;
 
-    // Placeholder: project to a plane in front of model
-    const x = (screenPos.x - 0.5) * 2 * this._currentScale;
-    const y =
-      this._modelPosition.y + (0.5 - screenPos.y) * 2 * this._currentScale;
-    const z = this._modelPosition.z + 0.5; // Slightly in front
+    const projected = {
+      userId,
+      x: this._modelPosition.x + (clampedX - 0.5) * scaledWidth,
+      y: this._modelPosition.y + (0.5 - clampedY) * scaledHeight,
+      z: this._modelPosition.z + bounds.depth / 2 + 0.03,
+      screenPos: { x: clampedX, y: clampedY },
+      viewId: this._isolatedViewId,
+    };
 
-    return { x, y, z, userId };
+    this._projectedDesktopCursors.set(userId, projected);
+    return projected;
   }
 
   /**
@@ -239,27 +276,62 @@ export class VRIsolationMode {
    * @returns {Object|null} - Intersection point or null
    */
   getControllerIntersection(ray) {
-    log.trace(
-      "VRIsolationMode.getControllerIntersection() - STUB: Not fully implemented"
-    );
-
-    // TODO: Full implementation
-    // 1. Cast ray against model geometry
-    // 2. Return intersection point with normal
-
-    // Placeholder: simple plane intersection
-    const t =
-      (this._modelPosition.z - ray.origin.z) / (ray.direction.z || 0.001);
-    if (t > 0) {
-      return {
-        x: ray.origin.x + ray.direction.x * t,
-        y: ray.origin.y + ray.direction.y * t,
-        z: this._modelPosition.z,
-        normal: { x: 0, y: 0, z: 1 },
-      };
+    if (!ray?.origin || !ray?.direction) {
+      return null;
     }
 
-    return null;
+    const directionZ = ray.direction.z || 0;
+    if (Math.abs(directionZ) < 1e-5) {
+      return null;
+    }
+
+    const planeZ = this._modelPosition.z;
+    const t = (planeZ - ray.origin.z) / directionZ;
+    if (t <= 0) {
+      return null;
+    }
+
+    const x = ray.origin.x + ray.direction.x * t;
+    const y = ray.origin.y + ray.direction.y * t;
+    const scaledWidth = this._viewBounds.width * this._currentScale;
+    const scaledHeight = this._viewBounds.height * this._currentScale;
+    const halfWidth = scaledWidth / 2;
+    const halfHeight = scaledHeight / 2;
+
+    if (
+      x < this._modelPosition.x - halfWidth ||
+      x > this._modelPosition.x + halfWidth ||
+      y < this._modelPosition.y - halfHeight ||
+      y > this._modelPosition.y + halfHeight
+    ) {
+      return null;
+    }
+
+    return {
+      x,
+      y,
+      z: planeZ,
+      u: (x - (this._modelPosition.x - halfWidth)) / scaledWidth,
+      v: 1 - (y - (this._modelPosition.y - halfHeight)) / scaledHeight,
+      normal: { x: 0, y: 0, z: 1 },
+      viewId: this._isolatedViewId,
+    };
+  }
+
+  getProjectedDesktopCursor(userId) {
+    return this._projectedDesktopCursors.get(userId) || null;
+  }
+
+  getProjectedDesktopCursors() {
+    return Array.from(this._projectedDesktopCursors.values());
+  }
+
+  getViewPlaneBounds() {
+    return {
+      ...this._viewBounds,
+      width: this._viewBounds.width * this._currentScale,
+      height: this._viewBounds.height * this._currentScale,
+    };
   }
 
   // ===========================================================================
@@ -277,6 +349,9 @@ export class VRIsolationMode {
       position: { ...this._modelPosition },
       rotation: { ...this._modelRotation },
       isTransitioning: this._isTransitioning,
+      bounds: this.getViewPlaneBounds(),
+      projectedDesktopCursors: this.getProjectedDesktopCursors(),
+      gridState: this._gridState ? { ...this._gridState } : null,
     };
   }
 
@@ -353,11 +428,38 @@ export class VRIsolationMode {
   // ===========================================================================
 
   dispose() {
-    this._isolatedViewId = null;
-    this._isolatedViewConfig = null;
+    this.reset();
     Object.keys(this._listeners).forEach((event) => {
       this._listeners[event] = [];
     });
+  }
+
+  reset() {
+    this._clearTransitionTimer();
+    this._isolatedViewId = null;
+    this._isolatedViewConfig = null;
+    this._currentScale = this._defaultScale;
+    this._modelPosition = { x: 0, y: this._modelHeight, z: -1.5 };
+    this._modelRotation = { x: 0, y: 0, z: 0, w: 1 };
+    this._isTransitioning = false;
+    this._transitionProgress = 0;
+    this._projectedDesktopCursors.clear();
+    this._gridState = null;
+  }
+
+  _clearTransitionTimer() {
+    if (this._transitionTimer) {
+      clearTimeout(this._transitionTimer);
+      this._transitionTimer = null;
+    }
+  }
+
+  _deriveViewBounds(viewConfig, options = {}) {
+    return {
+      width: Math.max(options.width ?? viewConfig?.width ?? this._viewBounds.width, 0.25),
+      height: Math.max(options.height ?? viewConfig?.height ?? this._viewBounds.height, 0.25),
+      depth: Math.max(options.depth ?? viewConfig?.depth ?? this._viewBounds.depth, 0.02),
+    };
   }
 }
 

@@ -24,6 +24,7 @@ import { ActivityPanelContent } from "./tabs/ActivityTab";
 import { NotesPanelContent } from "./tabs/NotesTab";
 import { RecordingsPanelContent } from "./tabs/RecordingsTab";
 import { SettingsPanelContent } from "./tabs/SettingsTab";
+import { AnalysisPanelContent } from "./tabs/AnalysisTab";
 
 // =============================================================================
 // REGISTER ALL TAB COMPONENTS
@@ -45,7 +46,10 @@ registerRightPanelTab("recording", RecordingsPanelContent);
 // SETTINGS
 registerRightPanelTab("settings", SettingsPanelContent);
 
+// ANALYSIS & PROVENANCE
+registerRightPanelTab("analysis", AnalysisPanelContent);
+
 // Log registration status in development
 if (process.env.NODE_ENV === "development") {
-  console.log("[RightPanel] All 8 tab components registered");
+  console.log("[RightPanel] All 9 tab components registered");
 }

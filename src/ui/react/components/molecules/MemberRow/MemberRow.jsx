@@ -51,6 +51,10 @@ import './MemberRow.scss';
  * @property {string} [vrSession.type] - Session type: 'open', 'invite', 'closed'
  * @property {string} [vrSession.dataset] - Dataset being viewed
  * @property {number} [vrSession.participants] - Number of participants
+ * @property {Object} [capabilities] - Device capability profile
+ * @property {string} [deviceType] - Device type (desktop, vr, ar)
+ * @property {string} [deviceLabel] - Display label for device type
+ * @property {Object} [activity] - Current activity badge
  */
 
 /**
@@ -70,6 +74,7 @@ import './MemberRow.scss';
  * @property {(userId: string) => void} [onRequestInvite] - Request VR invite handler
  * @property {boolean} [showVRSession=false] - Show VR session card
  * @property {string} [className] - Additional CSS classes
+ * @property {Object|null} [localCapabilities] - Capability profile of current user
  */
 
 /**
@@ -94,6 +99,7 @@ export const MemberRow = memo(function MemberRow({
     onJoinVR,
     onRequestInvite,
     className = '',
+    localCapabilities = null,
 }) {
     const {
         odbc,
@@ -112,9 +118,21 @@ export const MemberRow = memo(function MemberRow({
         cursorVisible = true,
         inVR = false,
         vrSession,
+        activity,
+        deviceType,
+        deviceLabel,
+        capabilities,
+        handRaised,
+        role,
     } = user;
 
     const id = odbc || userId;
+    const localProps = localCapabilities?.properties || null;
+    const userProps = capabilities?.properties || null;
+    const hasLimitedSync =
+        localProps &&
+        userProps &&
+        localProps.some((prop) => !userProps.includes(prop));
 
     const handleClick = useCallback(() => {
         onSelect?.(id);
@@ -161,7 +179,7 @@ export const MemberRow = memo(function MemberRow({
             tabIndex={0}
         >
             {/* Avatar with presence */}
-            <div className="member-row__avatar-wrapper">
+            <div className={`member-row__avatar-wrapper ${isSpeaking ? 'member-row__avatar-wrapper--speaking' : ''}`} style={isSpeaking ? { boxShadow: `0 0 0 2px ${userColor || '#10b981'}`, borderRadius: '50%' } : {}}>
                 <UserAvatar userName={userName} color={userColor} size="sm" />
                 <PresenceIndicator
                     status={presenceStatus}
@@ -193,11 +211,50 @@ export const MemberRow = memo(function MemberRow({
                     </div>
                 )}
 
+                {/* Hand Raised state */}
+                {handRaised && (
+                    <div className="member-row__hand-raised" style={{ color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10px' }}>
+                        <Icon name="hand" size={10} />
+                        <span>Hand Raised</span>
+                    </div>
+                )}
+
+                {/* Role badge */}
+                {role && role !== 'viewer' && (
+                    <div className="member-row__role" style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10px', color: '#64748b' }}>
+                        <Icon name={role === 'presenter' ? 'star' : 'edit'} size={10} />
+                        <span>{role === 'presenter' ? 'Presenter' : 'Editor'}</span>
+                    </div>
+                )}
+
                 {/* Viewing info */}
                 {showViewing && viewingView && (
                     <div className="member-row__viewing">
                         <Icon name="eye" size={10} />
                         <span>{viewingView}</span>
+                    </div>
+                )}
+
+                {/* Activity badge */}
+                {activity?.label && (
+                    <div className="member-row__activity">
+                        <Icon name="activity" size={10} />
+                        <span>{activity.label}</span>
+                    </div>
+                )}
+
+                {/* Device badges */}
+                {(deviceLabel || deviceType) && (
+                    <div className="member-row__device" style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10px' }}>
+                        <Icon name={(deviceType === 'vr' || capabilities?.xrCapable) ? 'vr' : 'monitor'} size={10} />
+                        <span>{deviceLabel || deviceType}</span>
+                    </div>
+                )}
+
+                {hasLimitedSync && (
+                    <div className="member-row__sync-warning">
+                        <Icon name="alertTriangle" size={10} />
+                        <span>Limited sync</span>
                     </div>
                 )}
 

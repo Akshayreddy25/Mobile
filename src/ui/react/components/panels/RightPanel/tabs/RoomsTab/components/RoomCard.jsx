@@ -52,6 +52,8 @@ export function RoomCard({ room, onJoin, onLeave, onSettings, onDelete }) {
 
     const accessIconName = getAccessIcon(room.access);
     const typeIconName = getTypeIcon(room.type);
+    const onlineCount = room.onlineCount ?? room.members.length;
+    const canDeleteRoom = room.type !== 'project' && room.myRole === 'admin';
 
     return (
         <div className={`room-card ${room.isCurrentRoom ? 'room-card--current' : ''}`}>
@@ -74,7 +76,7 @@ export function RoomCard({ room, onJoin, onLeave, onSettings, onDelete }) {
                     <div className="room-card__meta">
                         <span className="room-card__member-count">
                             <Icon name="users" size={10} />
-                            {room.members.length}
+                            {onlineCount}
                         </span>
                         {room.hasVoice && <Icon name="volume" size={10} />}
                         {room.hasText && <Icon name="messageSquare" size={10} />}
@@ -140,7 +142,7 @@ export function RoomCard({ room, onJoin, onLeave, onSettings, onDelete }) {
                             size="sm"
                             variant="ghost"
                         />
-                        {room.type !== 'project' && (
+                        {canDeleteRoom && (
                             <IconButton
                                 icon="delete"
                                 onClick={() => onDelete(room.id)}

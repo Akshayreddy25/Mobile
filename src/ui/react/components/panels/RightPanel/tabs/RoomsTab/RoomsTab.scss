@@ -164,6 +164,23 @@
     margin-bottom: $spacing-sm;
   }
 
+  &__error {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-sm;
+    border: 1px solid rgba($color-accent-red, 0.25);
+    border-radius: $radius-sm;
+    background: rgba($color-accent-red, 0.08);
+    color: $color-text-primary;
+    font-size: $font-size-xs;
+
+    svg {
+      color: $color-accent-red;
+      flex-shrink: 0;
+    }
+  }
+
   &__group-header {
     display: flex;
     align-items: center;

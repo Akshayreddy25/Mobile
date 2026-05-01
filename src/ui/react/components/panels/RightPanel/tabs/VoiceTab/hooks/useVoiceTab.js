@@ -20,6 +20,7 @@ import {
   VoiceConnectionState,
 } from "@Services/voice/voiceRoomService.js";
 import { getUserName } from "@Collaboration/presence/userManagement.js";
+import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 import { toast } from "@UI/react/store/toastStore.js";
 
 /**
@@ -48,7 +49,24 @@ export const DEFAULT_CHANNELS = [
  * @returns {Object} Voice state and handlers
  */
 export function useVoiceTab(options = {}) {
-  const { channels: propChannels } = options;
+  const { channels: propChannels, initialChannelId } = options;
+
+  const syncParticipants = useCallback(() => {
+    const orderedParticipants = voiceRoomService
+      .getParticipants()
+      .slice()
+      .sort((a, b) => {
+        if (a.isSpeaking !== b.isSpeaking) {
+          return a.isSpeaking ? -1 : 1;
+        }
+        if (a.isLocal !== b.isLocal) {
+          return a.isLocal ? 1 : -1;
+        }
+        return (a.name || a.identity || "").localeCompare(b.name || b.identity || "");
+      });
+
+    setParticipants(orderedParticipants);
+  }, []);
 
   // Use provided channels or default
   const channels = propChannels?.length > 0 ? propChannels : DEFAULT_CHANNELS;
@@ -60,7 +78,7 @@ export function useVoiceTab(options = {}) {
   const [muted, setMuted] = useState(voiceRoomService.isMuted);
   const [deafened, setDeafened] = useState(voiceRoomService.isDeafened);
   const [currentChannel, setCurrentChannel] = useState(
-    voiceRoomService.getCurrentRoom() || channels[0]?.id
+    voiceRoomService.getCurrentRoom() || initialChannelId || channels[0]?.id
   );
   const [participants, setParticipants] = useState([]);
 
@@ -76,6 +94,14 @@ export function useVoiceTab(options = {}) {
 
   // Subscribe to voice service events
   useEffect(() => {
+    const resolvedChannel =
+      voiceRoomService.getCurrentRoom() || initialChannelId || channels[0]?.id;
+    if (resolvedChannel && resolvedChannel !== currentChannel) {
+      setCurrentChannel(resolvedChannel);
+    }
+  }, [initialChannelId, channels, currentChannel]);
+
+  useEffect(() => {
     // Initialize service
     voiceRoomService.initialize();
 
@@ -83,22 +109,44 @@ export function useVoiceTab(options = {}) {
     const unsubConnection = voiceRoomService.onConnectionChange((state) => {
       setConnectionState(state);
       if (state === VoiceConnectionState.CONNECTED) {
-        setCurrentChannel(voiceRoomService.getCurrentRoom());
+        const connectedRoom = voiceRoomService.getCurrentRoom();
+        setCurrentChannel(connectedRoom);
+        presenceSystem.updateVoiceState({
+          inVoice: true,
+          voiceRoomId: connectedRoom,
+          isMuted: voiceRoomService.isMuted,
+          isSpeaking: false,
+        });
+      } else if (state === VoiceConnectionState.DISCONNECTED) {
+        presenceSystem.updateVoiceState({
+          inVoice: false,
+          voiceRoomId: null,
+          isMuted: true,
+          isSpeaking: false,
+        });
       }
     });
 
     // Subscribe to participant updates
     const unsubParticipant = voiceRoomService.onParticipantUpdate(() => {
-      setParticipants(voiceRoomService.getParticipants());
+      syncParticipants();
     });
 
     // Subscribe to participant joined/left
     const unsubJoined = voiceRoomService.onParticipantJoined(() => {
-      setParticipants(voiceRoomService.getParticipants());
+      syncParticipants();
     });
 
     const unsubLeft = voiceRoomService.onParticipantLeft(() => {
-      setParticipants(voiceRoomService.getParticipants());
+      syncParticipants();
+    });
+
+    const unsubActiveSpeaker = voiceRoomService.onActiveSpeakerChange(() => {
+      syncParticipants();
+      const localParticipant = voiceRoomService
+        .getParticipants()
+        .find((participant) => participant.isLocal);
+      presenceSystem.setSpeaking(Boolean(localParticipant?.isSpeaking));
     });
 
     // Subscribe to errors
@@ -107,16 +155,17 @@ export function useVoiceTab(options = {}) {
     });
 
     // Sync initial state
-    setParticipants(voiceRoomService.getParticipants());
+    syncParticipants();
 
     return () => {
       unsubConnection();
       unsubParticipant();
       unsubJoined();
       unsubLeft();
+      unsubActiveSpeaker();
       unsubError();
     };
-  }, []);
+  }, [syncParticipants]);
 
   // Keyboard shortcut for mute (M key) and deafen (D key)
   useEffect(() => {
@@ -247,6 +296,12 @@ export function useVoiceTab(options = {}) {
       const roomId = currentChannel || channels[0]?.id || "main";
       await voiceRoomService.joinRoom(roomId, userName);
       setMuted(voiceRoomService.isMuted);
+      presenceSystem.updateVoiceState({
+        inVoice: true,
+        voiceRoomId: roomId,
+        isMuted: voiceRoomService.isMuted,
+        isSpeaking: false,
+      });
       toast.success(
         `Joined ${channels.find((c) => c.id === roomId)?.name || roomId}`
       );
@@ -258,11 +313,22 @@ export function useVoiceTab(options = {}) {
   const handleLeave = useCallback(async () => {
     await voiceRoomService.leaveRoom();
     setParticipants([]);
+    presenceSystem.updateVoiceState({
+      inVoice: false,
+      voiceRoomId: null,
+      isMuted: true,
+      isSpeaking: false,
+    });
   }, []);
 
   const handleToggleMute = useCallback(async () => {
     const newMuted = await voiceRoomService.toggleMute();
     setMuted(newMuted);
+    presenceSystem.updateVoiceState({
+      inVoice: connectionState === VoiceConnectionState.CONNECTED,
+      voiceRoomId: currentChannel,
+      isMuted: newMuted,
+    });
   }, []);
 
   const handleToggleDeafen = useCallback(() => {
@@ -279,6 +345,12 @@ export function useVoiceTab(options = {}) {
         try {
           const userName = getUserName() || "Anonymous User";
           await voiceRoomService.joinRoom(channelId, userName);
+          presenceSystem.updateVoiceState({
+            inVoice: true,
+            voiceRoomId: channelId,
+            isMuted: voiceRoomService.isMuted,
+            isSpeaking: false,
+          });
           toast.success(
             `Switched to ${
               channels.find((c) => c.id === channelId)?.name || channelId

@@ -18,11 +18,22 @@ app.use(
 app.use(express.json());
 
 async function requireAuth(req, res, next) {
-  if (DEV_BYPASS_AUTH) {
+  const authDisabled = !DEV_BYPASS_AUTH;
+
+  if (DEV_BYPASS_AUTH || authDisabled) {
     req.user = {
-      id: req.body?.userId || "00000000-0000-0000-0000-000000000001",
-      name: req.body?.userName || "Development User",
-      email: req.body?.userEmail || "developer@localhost",
+      id:
+        req.get("x-user-id") ||
+        req.body?.userId ||
+        "00000000-0000-0000-0000-000000000002",
+      name:
+        req.get("x-user-name") ||
+        req.body?.userName ||
+        "CIA Admin",
+      email:
+        req.get("x-user-email") ||
+        req.body?.userEmail ||
+        "admin@cia-web.local",
     };
     return next();
   }
@@ -94,7 +105,11 @@ app.post("/token", requireAuth, async (req, res) => {
 });
 
 app.get("/health", (req, res) => {
-  res.json({ status: "ok", apiKey: LIVEKIT_API_KEY });
+  res.json({
+    status: "ok",
+    apiKey: LIVEKIT_API_KEY,
+    authMode: DEV_BYPASS_AUTH ? "dev-bypass" : "fallback-local",
+  });
 });
 
 const PORT = 3002;

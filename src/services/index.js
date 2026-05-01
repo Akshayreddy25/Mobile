@@ -41,12 +41,14 @@ export { authService } from "./authService.js";
 export { voiceRoomService } from "./voice/voiceRoomService.js";
 export { voiceCommandService } from "./voice/voiceCommandService.js";
 export { voiceFeedbackService } from "./voice/voiceFeedbackService.js";
+export { recordingCaptureService } from "./recordingCaptureService.js";
 
 // ============================================================================
 // DATA MANAGEMENT & CACHING
 // ============================================================================
 
 export { apiClient } from "./apiClient.js";
+export { provenanceService } from "./provenanceService.js";
 export { DivergenceLevel, calculateDivergence, checkForServerReset, checkSyncStatus, clearSyncState, fetchServerStatus, performReconciliation, updateSyncState } from "./syncService.js";
 export { serverSync } from "./serverSync.js";
 export { initializeStorageProvider, checkServerHealth, getStorageConfig } from "./storage/storageService.js";

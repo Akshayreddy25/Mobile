@@ -613,7 +613,7 @@ const TemplatesSubtab = ({ templates, onApply, onEdit, onSaveCurrent }) => {
 // MAIN COMPONENT
 // =============================================================================
 
-export function DatasetsTabV2() {
+export function DatasetsTabV2({ onNavigateToPanel }) {
   const { isVR, mode } = useAdaptive();
   const [activeTab, setActiveTab] = useState(TABS.DATASETS);
   const [expandedDatasets, setExpandedDatasets] = useState(new Set());
@@ -706,9 +706,13 @@ export function DatasetsTabV2() {
   }, []);
 
   const handleLoadDataset = useCallback(() => {
-    // Navigate to files tab or open file picker
+    if (typeof onNavigateToPanel === 'function') {
+      onNavigateToPanel('files');
+      return;
+    }
+
     window.dispatchEvent(new CustomEvent('cia:navigate-to-panel', { detail: { panelId: 'files' } }));
-  }, []);
+  }, [onNavigateToPanel]);
 
   // Processing count for badge
   const processingCount = derived.filter(d => d.status === 'processing').length;

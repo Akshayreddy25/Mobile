@@ -28,6 +28,7 @@ import { useRoomPresence } from '@UI/react/hooks/useRoomPresence.js';
  * @property {string} searchQuery - Search filter query
  * @property {string|null} selectedMember - Selected member ID
  * @property {(memberId: string) => void} onSelectMember - Selection handler
+ * @property {Object|null} [localCapabilities] - Local capability profile
  */
 
 /**
@@ -42,6 +43,7 @@ export function RoomSubtab({
     searchQuery,
     selectedMember,
     onSelectMember,
+    localCapabilities,
 }) {
     const { inVoice, notInVoice, inVR } = useRoomPresence(roomId);
 
@@ -96,6 +98,7 @@ export function RoomSubtab({
                             onSelect={onSelectMember}
                             showVRSession
                             showActions
+                            localCapabilities={localCapabilities}
                         />
                     ))}
                 </ResizableSection>
@@ -122,6 +125,7 @@ export function RoomSubtab({
                             isSelected={selectedMember === (user.clientId || user.userId)}
                             onSelect={onSelectMember}
                             showVoiceStatus
+                            localCapabilities={localCapabilities}
                         />
                     ))
                 )}
@@ -147,6 +151,7 @@ export function RoomSubtab({
                             user={user}
                             isSelected={selectedMember === (user.clientId || user.userId)}
                             onSelect={onSelectMember}
+                            localCapabilities={localCapabilities}
                         />
                     ))
                 )}

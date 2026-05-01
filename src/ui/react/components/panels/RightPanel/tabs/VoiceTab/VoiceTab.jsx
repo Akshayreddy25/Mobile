@@ -16,7 +16,7 @@
  * <VoiceTab workspaceId="ws-1" channels={channels} />
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '@UI/react/components/atoms/Icon';
 import { Button } from '@UI/react/components/atoms/Button';
 import { CollapsibleHeaderSection, StatusDot, StatBadge, SectionHeader } from '@UI/react/components/molecules/HeaderSection';
@@ -108,7 +108,41 @@ function formatDuration(seconds) {
  * @param {VoiceTabProps} props - Component props
  * @returns {React.ReactElement} The rendered tab
  */
-export function VoiceTab({ workspaceId, channels: propChannels }) {
+export function VoiceTab({
+    workspaceId,
+    roomId,
+    roomName,
+    availableRooms = [],
+    channels: propChannels,
+}) {
+    const derivedChannels = useMemo(() => {
+        if (propChannels?.length) {
+            return propChannels;
+        }
+
+        const roomChannels = (availableRooms || []).map((room) => ({
+            id: room.id,
+            name: room.name,
+            participants: room.onlineCount || room.members?.length || 0,
+        }));
+
+        if (roomChannels.length > 0) {
+            return roomChannels;
+        }
+
+        if (roomId || roomName) {
+            return [
+                {
+                    id: roomId || 'main',
+                    name: roomName || 'Main Room',
+                    participants: 0,
+                },
+            ];
+        }
+
+        return propChannels;
+    }, [availableRooms, propChannels, roomId, roomName]);
+
     const {
         channels,
         connectionState,
@@ -127,7 +161,10 @@ export function VoiceTab({ workspaceId, channels: propChannels }) {
         handleChannelSelect,
         handleAdjustVolume,
         handleToggleVoiceMode,
-    } = useVoiceTab({ channels: propChannels });
+    } = useVoiceTab({
+        channels: derivedChannels,
+        initialChannelId: roomId,
+    });
 
     // Track connection duration
     const [connectionDuration, setConnectionDuration] = useState(0);

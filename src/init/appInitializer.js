@@ -648,6 +648,24 @@ export async function initializePhase2() {
     );
     log.info("ViewLinkingService initialized");
 
+    // Awareness tracking (activity badges + focused view attribution)
+    log.debug("Initializing awareness tracking...");
+    try {
+      await timeStartupStep(
+        "Awareness tracking init",
+        async () => {
+          const { initializeAwarenessTracking } = await import(
+            "@Collaboration/presence/awarenessTracking.js"
+          );
+          initializeAwarenessTracking();
+        },
+        "warn"
+      );
+      log.debug("Awareness tracking ready");
+    } catch (awarenessError) {
+      log.warn("Awareness tracking failed to initialize:", awarenessError);
+    }
+
     emitProgress('workspace', 'complete', 100);
 
     log.info("Phase 2 complete - User services ready");

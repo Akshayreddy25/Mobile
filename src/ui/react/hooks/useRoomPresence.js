@@ -58,6 +58,15 @@ export function useRoomPresence(roomId = null) {
   }, [allUsers, currentRoomId]);
 
   // Separate users by voice status
+  const inVR = useMemo(() => {
+    return roomUsers.filter(
+      (user) =>
+        user.inVR ||
+        user.deviceType === "vr" ||
+        user.capabilities?.xrCapable
+    );
+  }, [roomUsers]);
+
   const inVoice = useMemo(() => {
     return roomUsers.filter((user) => user.inVoice);
   }, [roomUsers]);
@@ -78,10 +87,12 @@ export function useRoomPresence(roomId = null) {
 
   return {
     users: roomUsers,
+    inVR,
     inVoice,
     notInVoice,
     byStatus,
     onlineCount: roomUsers.length,
+    vrCount: inVR.length,
     voiceCount: inVoice.length,
     roomId: currentRoomId,
   };

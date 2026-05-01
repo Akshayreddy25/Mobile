@@ -3,6 +3,7 @@
 
 import { config } from "@Core/config/clientConfig.js";
 import { sessionManager } from "@Core/session/sessionManager.js";
+import { getUserId as getPresenceUserId, getUserName as getPresenceUserName, getUserEmail as getPresenceUserEmail } from "@Collaboration/presence/userManagement.js";
 import { ws as log } from "@Utils/logger.js";
 import { authService } from "@Services/authService.js";
 import { useComputeJobStore } from "@UI/react/store/computeJobStore.js";
@@ -273,6 +274,25 @@ class ServerSyncService {
       );
     });
 
+    // Provenance events - bridge server broadcasts into the Analysis Flow tab
+    this.on("provenance:updated", (msg) => {
+      log.debug(`Provenance updated for view ${msg.viewId || "unknown"}`);
+      window.dispatchEvent(
+        new CustomEvent("cia:provenance-updated", {
+          detail: msg,
+        })
+      );
+    });
+
+    this.on("analysis:snapshot-created", (msg) => {
+      log.debug(`Analysis snapshot created: ${msg.snapshot?.id || "unknown"}`);
+      window.dispatchEvent(
+        new CustomEvent("cia:analysis-snapshot-created", {
+          detail: msg,
+        })
+      );
+    });
+
     // Compute job events
     this.on("compute:progress", (msg) => {
       log.debug(`Compute progress: ${msg.jobId} - ${msg.progress}%`);
@@ -439,12 +459,15 @@ class ServerSyncService {
         return;
       }
       const user = authService.getUser?.();
+      const userId = getPresenceUserId() || user?.id;
+      const userName = getPresenceUserName() || user?.name;
+      const userEmail = getPresenceUserEmail() || user?.email;
       this._send({
         type: "auth",
         token,
-        userId: user?.id,
-        userName: user?.name,
-        userEmail: user?.email,
+        userId,
+        userName,
+        userEmail,
       });
     } catch (error) {
       log.warn("Failed to authenticate WebSocket:", error.message);

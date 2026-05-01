@@ -83,6 +83,19 @@ export function useRecordingsTab(options = {}) {
     deleteRecording,
     exportRecording,
     downloadRecording,
+    playbackRecordingId,
+    isPlaybackPlaying,
+    isPlaybackLoading,
+    playbackTimeMs,
+    playbackDurationMs,
+    playbackProgress,
+    playbackEvents,
+    playbackEventIndex,
+    playbackCurrentEvent,
+    playbackError,
+    playRecording,
+    pausePlayback,
+    seekPlayback,
     refresh,
   } = useRecordings();
 
@@ -250,6 +263,24 @@ export function useRecordingsTab(options = {}) {
     [deleteRecording, selectedRecording]
   );
 
+  const handleTogglePlayback = useCallback(
+    (recordingId) => {
+      playRecording(recordingId);
+    },
+    [playRecording]
+  );
+
+  const handlePausePlayback = useCallback(() => {
+    pausePlayback();
+  }, [pausePlayback]);
+
+  const handleSeekPlayback = useCallback(
+    (recordingId, timeMs, options) => {
+      seekPlayback(recordingId, timeMs, options);
+    },
+    [seekPlayback]
+  );
+
   // Toggle sort order helper
   const toggleSortOrder = useCallback(() => {
     setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -370,6 +401,9 @@ export function useRecordingsTab(options = {}) {
     handleExport,
     handleDownload,
     handleDelete,
+    handleTogglePlayback,
+    handlePausePlayback,
+    handleSeekPlayback,
     refresh,
 
     // Markers
@@ -384,6 +418,18 @@ export function useRecordingsTab(options = {}) {
     handleQuickMarker,
     handleDeleteMarker,
     handleToggleMarkerInput,
+
+    // Playback
+    playbackRecordingId,
+    isPlaybackPlaying,
+    isPlaybackLoading,
+    playbackTimeMs,
+    playbackDurationMs,
+    playbackProgress,
+    playbackEvents,
+    playbackEventIndex,
+    playbackCurrentEvent,
+    playbackError,
   };
 }
 

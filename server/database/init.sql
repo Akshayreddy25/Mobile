@@ -177,7 +177,9 @@ CREATE TABLE rooms (
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     description TEXT,
-    is_main BOOLEAN DEFAULT FALSE,
+    -- Non-main rooms should remain NULL here so the unique constraint only
+    -- applies to the single TRUE main room per project.
+    is_main BOOLEAN,
     room_type VARCHAR(20) DEFAULT 'breakout' CHECK (room_type IN ('main', 'breakout')),
     is_public BOOLEAN DEFAULT TRUE,
     max_members INTEGER DEFAULT 50,
@@ -1300,7 +1302,7 @@ ON CONFLICT (project_id, name) DO NOTHING;
 
 -- Seed demo room (created by System)
 INSERT INTO rooms (id, project_id, name, is_main, room_type, created_by)
-VALUES ('00000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000001', 'Demo Room', FALSE, 'breakout', '00000000-0000-0000-0000-000000000001')
+VALUES ('00000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000001', 'Demo Room', NULL, 'breakout', '00000000-0000-0000-0000-000000000001')
 ON CONFLICT (id) DO NOTHING;
 
 -- Add all test users as project members

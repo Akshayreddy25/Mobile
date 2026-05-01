@@ -43,7 +43,14 @@ import './RightPanel.scss';
  * @param {string} [props.roomName] - Current room name (for voice chat display)
  * @param {Array} [props.availableRooms] - Available rooms from useRoomIndicator
  */
-export function RightPanelContent({ workspaceId = 'default', projectId, roomId, roomName, availableRooms = [] }) {
+export function RightPanelContent({
+    workspaceId = 'default',
+    projectId,
+    roomId,
+    roomName,
+    availableRooms = [],
+    onSwitchRoom,
+}) {
     const { activeTab } = useRightPanelContext();
 
     // Get current tab config from the single source of truth
@@ -66,6 +73,7 @@ export function RightPanelContent({ workspaceId = 'default', projectId, roomId, 
                 roomName,
                 projectId, // Pass actual project ID for ChatTab, DMUserList, etc.
                 availableRooms, // Pass rooms from useRoomIndicator for ChatTab
+                onSwitchRoom,
             })}
         </div>
     );

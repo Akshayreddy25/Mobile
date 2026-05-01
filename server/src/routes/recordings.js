@@ -190,6 +190,53 @@ router.post("/start", async (req, res, next) => {
 });
 
 // ============================================================================
+// CAPTURE CLIENT EVENTS
+// ============================================================================
+
+/**
+ * POST /api/projects/:projectId/recordings/events
+ * Capture one or more client-side events for the active project recording
+ */
+router.post("/events", async (req, res, next) => {
+  try {
+    const { projectId } = req.params;
+    const user = getUser(req);
+    const { recordingService } = req.app.locals;
+    const inputEvents = Array.isArray(req.body?.events)
+      ? req.body.events
+      : [req.body];
+
+    if (!recordingService || !recordingService.hasActiveRecording(projectId)) {
+      return res.json({ success: true, active: false, recordedCount: 0 });
+    }
+
+    let recordedCount = 0;
+
+    for (const event of inputEvents) {
+      if (!event?.eventType || !event?.eventSource) {
+        continue;
+      }
+
+      await recordingService.recordEvent(
+        projectId,
+        event.eventType,
+        event.eventSource,
+        event.eventData || {},
+        user?.id || null,
+        event.clientId || null
+      );
+
+      recordedCount += 1;
+    }
+
+    res.json({ success: true, active: true, recordedCount });
+  } catch (error) {
+    log.error("Failed to capture recording events:", error);
+    next(error);
+  }
+});
+
+// ============================================================================
 // STOP RECORDING
 // ============================================================================
 
@@ -242,12 +289,6 @@ router.post("/:id/stop", async (req, res, next) => {
         recording.metadata.recordedBySnapshot.displayName;
     }
 
-    res.json({
-      active: true,
-      recording,
-      elapsed_ms: Date.now() - new Date(recording.started_at).getTime(),
-    });
-
     // Broadcast to project members
     if (wsManager) {
       wsManager.broadcastToProject(projectId, {
@@ -262,7 +303,12 @@ router.post("/:id/stop", async (req, res, next) => {
       `Recording stopped: ${id}, duration: ${recording.duration_ms}ms, events: ${recording.event_count}`
     );
 
-    res.json({ success: true, recording });
+    res.json({
+      success: true,
+      active: false,
+      recording,
+      elapsed_ms: Date.now() - new Date(recording.started_at).getTime(),
+    });
   } catch (error) {
     log.error("Failed to stop recording:", error);
     next(error);

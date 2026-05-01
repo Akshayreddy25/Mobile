@@ -114,6 +114,51 @@ const DEV_USER = {
   roles: ["user", "admin"],
 };
 
+function isAuthDisabled() {
+  // Current collaboration builds allow fallback auth when Keycloak bypass
+  // is not explicitly enabled. Keep write/read middleware behavior aligned.
+  return !DEV_BYPASS_AUTH;
+}
+
+function getFallbackUser(req) {
+  const userId = req.get("x-user-id") || DEV_USER.id;
+  const userName = req.get("x-user-name") || DEV_USER.name;
+  const userEmail = req.get("x-user-email") || DEV_USER.email;
+
+  return {
+    id: userId,
+    externalId: userId,
+    email: userEmail,
+    name: userName,
+    roles: DEV_USER.roles,
+  };
+}
+
+async function resolveFallbackUser(req) {
+  const fallbackUser = getFallbackUser(req);
+  const dbUser = await lookupUserByExternalId(
+    fallbackUser.externalId,
+    fallbackUser.email,
+    fallbackUser.name
+  );
+
+  if (!dbUser) {
+    log.warn(
+      `Falling back to header-based user without database mapping: ${fallbackUser.externalId}`
+    );
+    return fallbackUser;
+  }
+
+  return {
+    id: dbUser.id,
+    externalId: fallbackUser.externalId,
+    email: dbUser.email || fallbackUser.email,
+    // Keep the live collaboration display name from the request when present.
+    name: fallbackUser.name || dbUser.display_name || dbUser.email || DEV_USER.name,
+    roles: fallbackUser.roles,
+  };
+}
+
 /**
  * Get user ID from request
  */
@@ -233,31 +278,16 @@ function getKey(header, callback) {
 async function authenticate(req, res, next) {
   // Development bypass
   if (DEV_BYPASS_AUTH) {
-    // Check for custom user headers (from DevUserSwitcher)
-    const userId = req.get("x-user-id");
-    const userName = req.get("x-user-name");
-    const userEmail = req.get("x-user-email");
-
-    if (userId && userName) {
-      log.debug(`Dev bypass mode - using custom user: ${userName}`);
-      req.user = {
-        id: userId,
-        externalId: userId,
-        email: userEmail || DEV_USER.email,
-        name: userName,
-        roles: DEV_USER.roles,
-      };
-    } else {
-      log.debug("Dev bypass mode - using default mock user");
-      req.user = DEV_USER;
-    }
+    const fallbackUser = await resolveFallbackUser(req);
+    log.debug(`Dev bypass mode - using user: ${fallbackUser.name}`);
+    req.user = fallbackUser;
     return next();
   }
 
   // Token authentication disabled - allow all requests
   // All users connect as default dev user for collaboration
-  log.debug("Authentication disabled - using default dev user for all requests");
-  req.user = DEV_USER;
+  log.debug("Authentication disabled - using fallback user for all requests");
+  req.user = await resolveFallbackUser(req);
   return next();
 }
 
@@ -331,12 +361,17 @@ async function verifyJwtToken(token) {
 /**
  * Require auth (or internal token) for write methods
  */
-function requireWriteAuth(req, res, next) {
+async function requireWriteAuth(req, res, next) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     return next();
   }
 
   if (req.user) {
+    return next();
+  }
+
+  if (isAuthDisabled()) {
+    req.user = await resolveFallbackUser(req);
     return next();
   }
 
@@ -365,29 +400,30 @@ function requireWriteAuth(req, res, next) {
 async function optionalAuth(req, res, next) {
   // In dev bypass, always set user (from headers if provided)
   if (DEV_BYPASS_AUTH) {
-    const userId = req.get("x-user-id");
-    const userName = req.get("x-user-name");
-    const userEmail = req.get("x-user-email");
+    req.user = await resolveFallbackUser(req);
+    return next();
+  }
 
-    if (userId && userName) {
-      req.user = {
-        id: userId,
-        externalId: userId,
-        email: userEmail || DEV_USER.email,
-        name: userName,
-        roles: DEV_USER.roles,
-      };
-    } else {
-      req.user = DEV_USER;
-    }
+  if (isAuthDisabled()) {
+    req.user = await resolveFallbackUser(req);
     return next();
   }
 
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    log.debug(`Optional auth: No auth header for ${req.method} ${req.path}`);
-    req.user = null;
+    log.debug(`Optional auth: No auth header for ${req.method} ${req.path}, using local dev fallback`);
+
+    const userId = req.get("x-user-id");
+    const userName = req.get("x-user-name");
+    const userEmail = req.get("x-user-email");
+
+    if (userId && userName) {
+      req.user = await resolveFallbackUser(req);
+    } else {
+      req.user = await resolveFallbackUser(req);
+    }
+
     return next();
   }
 

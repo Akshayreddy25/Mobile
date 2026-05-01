@@ -135,6 +135,8 @@ router.post("/", async (req, res, next) => {
       roomType = 'breakout',
       participants = [],
     } = req.body;
+    const isMainRoom = roomType === "main";
+    const roomIsMainValue = isMainRoom ? true : null;
 
     if (!name || name.trim().length === 0) {
       return res.status(400).json({ error: "Room name is required" });
@@ -174,14 +176,15 @@ router.post("/", async (req, res, next) => {
     // Create the room
     const result = await client.query(
       `
-      INSERT INTO rooms (project_id, name, description, is_public, room_type, max_members, created_by)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO rooms (project_id, name, description, is_main, is_public, room_type, max_members, created_by)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *
     `,
       [
         projectId,
         name.trim(),
         description || null,
+        roomIsMainValue,
         isPublic,
         roomType,
         maxMembers,
@@ -624,8 +627,8 @@ router.get("/:roomId/members", async (req, res, next) => {
 async function createMainRoom(client, projectId, createdBy, matrixBridge = null) {
   const result = await client.query(
     `
-    INSERT INTO rooms (project_id, name, room_type, is_public, created_by)
-    VALUES ($1, 'Main Room', 'main', true, $2)
+    INSERT INTO rooms (project_id, name, room_type, is_main, is_public, created_by)
+    VALUES ($1, 'Main Room', 'main', true, true, $2)
     RETURNING *
   `,
     [projectId, createdBy]

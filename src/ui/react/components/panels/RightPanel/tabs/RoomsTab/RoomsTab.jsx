@@ -54,10 +54,11 @@ const GROUP_ICONS = {
  * @param {RoomsTabProps} props - Component props
  * @returns {React.ReactElement} The rendered tab
  */
-export function RoomsTab({ workspaceId }) {
+export function RoomsTab({ workspaceId, roomId, projectId, onSwitchRoom }) {
     const {
         rooms,
         currentRoom,
+        error,
         searchQuery,
         setSearchQuery,
         showCreateForm,
@@ -67,7 +68,7 @@ export function RoomsTab({ workspaceId }) {
         handleLeaveRoom,
         handleCreateRoom,
         handleDeleteRoom,
-    } = useRoomsTab();
+    } = useRoomsTab({ projectId, activeRoomId: roomId, onSwitchRoom });
 
     // Leave room confirmation state
     const [leaveRoomTarget, setLeaveRoomTarget] = useState(null);
@@ -185,6 +186,13 @@ export function RoomsTab({ workspaceId }) {
                 </SectionHeader>
 
                 <div className="rooms-list">
+                    {error && (
+                        <div className="rooms-list__error" role="alert">
+                            <Icon name="alertCircle" size={14} />
+                            <span>{error}</span>
+                        </div>
+                    )}
+
                     {/* Create form */}
                     {showCreateForm && (
                         <CreateRoomForm

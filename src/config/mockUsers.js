@@ -113,9 +113,45 @@ export function getUserInitials(name) {
 }
 
 /**
- * Storage key for persisting selected mock user
+ * Storage key for persisting selected mock user.
+ *
+ * Session storage is used first so separate tabs/windows can act as different
+ * users during collaboration testing. Local storage remains a fallback seed for
+ * older sessions.
  */
 export const MOCK_USER_STORAGE_KEY = "cia_dev_mock_user_id";
+export const MOCK_USER_SESSION_STORAGE_KEY = "cia_dev_mock_user_id_session";
+export const DEV_USER_QUERY_KEY = "devUser";
+
+const DEV_USER_ALIASES = {
+  admin: "00000000-0000-0000-0000-000000000002",
+  "cia-admin": "00000000-0000-0000-0000-000000000002",
+  alice: "00000000-0000-0000-0000-000000000003",
+  bob: "00000000-0000-0000-0000-000000000004",
+  viewer: "00000000-0000-0000-0000-000000000005",
+};
+
+export function getUrlMockUserId() {
+  try {
+    if (typeof window === "undefined") return null;
+
+    const params = new URLSearchParams(window.location.search);
+    const rawValue = params.get(DEV_USER_QUERY_KEY);
+    if (!rawValue) return null;
+
+    const normalized = rawValue.trim().toLowerCase();
+    const resolvedId = DEV_USER_ALIASES[normalized] || rawValue.trim();
+    const userId = getMockUser(resolvedId)?.id || null;
+
+    if (userId) {
+      sessionStorage.setItem(MOCK_USER_SESSION_STORAGE_KEY, userId);
+    }
+
+    return userId;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Get stored mock user ID (persists across page reloads)
@@ -123,10 +159,41 @@ export const MOCK_USER_STORAGE_KEY = "cia_dev_mock_user_id";
  */
 export function getStoredMockUserId() {
   try {
-    return localStorage.getItem(MOCK_USER_STORAGE_KEY);
+    const urlValue = getUrlMockUserId();
+    if (urlValue) {
+      return urlValue;
+    }
+
+    const sessionValue = sessionStorage.getItem(MOCK_USER_SESSION_STORAGE_KEY);
+    if (sessionValue) {
+      return sessionValue;
+    }
+
+    const localValue = localStorage.getItem(MOCK_USER_STORAGE_KEY);
+    if (localValue) {
+      sessionStorage.setItem(MOCK_USER_SESSION_STORAGE_KEY, localValue);
+      return localValue;
+    }
+
+    return null;
   } catch {
     return null;
   }
+}
+
+export function getResolvedMockUserId() {
+  return getStoredMockUserId();
+}
+
+export function getResolvedMockUser() {
+  const resolvedId = getResolvedMockUserId();
+  return (resolvedId && getMockUser(resolvedId)) || getDefaultMockUser();
+}
+
+export function resolveAndPersistMockUserId() {
+  const resolvedUser = getResolvedMockUser();
+  storeMockUserId(resolvedUser.id);
+  return resolvedUser.id;
 }
 
 /**
@@ -135,7 +202,7 @@ export function getStoredMockUserId() {
  */
 export function storeMockUserId(userId) {
   try {
-    localStorage.setItem(MOCK_USER_STORAGE_KEY, userId);
+    sessionStorage.setItem(MOCK_USER_SESSION_STORAGE_KEY, userId);
   } catch {
     // Ignore storage errors
   }
@@ -146,6 +213,7 @@ export function storeMockUserId(userId) {
  */
 export function clearStoredMockUserId() {
   try {
+    sessionStorage.removeItem(MOCK_USER_SESSION_STORAGE_KEY);
     localStorage.removeItem(MOCK_USER_STORAGE_KEY);
   } catch {
     // Ignore storage errors

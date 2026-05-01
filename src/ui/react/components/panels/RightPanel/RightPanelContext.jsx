@@ -92,6 +92,14 @@ export const RIGHT_PANEL_TABS = [
         group: 'documentation',
         contentComponent: 'RecordingsPanelContent',
     },
+    {
+        id: 'analysis',
+        icon: 'folderTree',
+        label: 'Analysis Flow',
+        color: 'amber',
+        group: 'analysis',
+        contentComponent: 'AnalysisPanelContent',
+    },
     // SETTINGS
     {
         id: 'settings',

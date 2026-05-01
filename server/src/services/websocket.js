@@ -623,6 +623,30 @@ class WebSocketManager {
   }
 
   /**
+   * Broadcast provenance update event
+   */
+  provenanceUpdated(projectId, payload) {
+    this.broadcastToProject(projectId, {
+      type: "provenance:updated",
+      projectId,
+      ...payload,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Broadcast analysis snapshot created event
+   */
+  analysisSnapshotCreated(projectId, snapshot) {
+    this.broadcastToProject(projectId, {
+      type: "analysis:snapshot-created",
+      projectId,
+      snapshot,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Get count of connected clients
    */
   getClientCount() {

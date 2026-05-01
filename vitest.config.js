@@ -20,6 +20,12 @@ export default defineConfig({
         alias: {
             '@UI': path.resolve(__dirname, './src/ui'),
             '@Utils': path.resolve(__dirname, './src/utils'),
+            '@Collaboration': path.resolve(__dirname, './src/collaboration'),
+            '@Services': path.resolve(__dirname, './src/services'),
+            '@Core': path.resolve(__dirname, './src/core'),
+            '@Init': path.resolve(__dirname, './src/init'),
+            '@VR': path.resolve(__dirname, './src/vr'),
+            '@VTK': path.resolve(__dirname, './src/core/instances/types/vtk'),
         },
     },
 });

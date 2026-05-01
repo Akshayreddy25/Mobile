@@ -10,6 +10,163 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("views");
 
+const CAMERA_POSITION_DELTA_THRESHOLD = 0.2;
+const CAMERA_FOCAL_POINT_DELTA_THRESHOLD = 0.2;
+const CAMERA_VIEW_UP_ANGLE_THRESHOLD_DEGREES = 2;
+const CAMERA_PARALLEL_SCALE_DELTA_THRESHOLD = 0.05;
+const CAMERA_VIEW_ANGLE_THRESHOLD_DEGREES = 0.5;
+const CAMERA_CLIPPING_RANGE_DELTA_THRESHOLD = 0.5;
+
+function summarizeFieldChanges(changedFields) {
+  if (changedFields.length === 0) {
+    return "Updated view state";
+  }
+  if (changedFields.length === 1) {
+    return `Updated ${changedFields[0]}`;
+  }
+  return `Updated ${changedFields.slice(0, 3).join(", ")}`;
+}
+
+function deriveUpdateAction(changedFields) {
+  if (changedFields.includes("camera")) {
+    return {
+      actionType: "view:camera-update",
+      actionIntent: "explore_view",
+    };
+  }
+
+  if (changedFields.includes("filters")) {
+    return {
+      actionType: "view:filter-update",
+      actionIntent: "refine_filters",
+    };
+  }
+
+  if (changedFields.includes("widgets")) {
+    return {
+      actionType: "view:widget-update",
+      actionIntent: "adjust_tools",
+    };
+  }
+
+  return {
+    actionType: "view:update",
+    actionIntent: "refine_analysis",
+  };
+}
+
+function parseCameraState(value) {
+  if (!value) return null;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch (_error) {
+      return null;
+    }
+  }
+  return typeof value === "object" ? value : null;
+}
+
+function vectorDistance(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  let sum = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    const aValue = Number(a[index]);
+    const bValue = Number(b[index]);
+    if (!Number.isFinite(aValue) || !Number.isFinite(bValue)) {
+      return Number.POSITIVE_INFINITY;
+    }
+    sum += (aValue - bValue) ** 2;
+  }
+
+  return Math.sqrt(sum);
+}
+
+function vectorAngleDegrees(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  let dot = 0;
+  let aMagnitude = 0;
+  let bMagnitude = 0;
+
+  for (let index = 0; index < a.length; index += 1) {
+    const aValue = Number(a[index]);
+    const bValue = Number(b[index]);
+    if (!Number.isFinite(aValue) || !Number.isFinite(bValue)) {
+      return Number.POSITIVE_INFINITY;
+    }
+    dot += aValue * bValue;
+    aMagnitude += aValue * aValue;
+    bMagnitude += bValue * bValue;
+  }
+
+  if (aMagnitude === 0 || bMagnitude === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const cosine = Math.min(1, Math.max(-1, dot / (Math.sqrt(aMagnitude) * Math.sqrt(bMagnitude))));
+  return Math.acos(cosine) * (180 / Math.PI);
+}
+
+function hasMeaningfulCameraChange(beforeCamera, afterCamera) {
+  const previous = parseCameraState(beforeCamera);
+  const next = parseCameraState(afterCamera);
+
+  if (!previous || !next) {
+    return true;
+  }
+
+  const positionDelta = vectorDistance(previous.position, next.position);
+  if (positionDelta > CAMERA_POSITION_DELTA_THRESHOLD) {
+    return true;
+  }
+
+  const focalPointDelta = vectorDistance(previous.focalPoint, next.focalPoint);
+  if (focalPointDelta > CAMERA_FOCAL_POINT_DELTA_THRESHOLD) {
+    return true;
+  }
+
+  const viewUpAngleDelta = vectorAngleDegrees(previous.viewUp, next.viewUp);
+  if (viewUpAngleDelta > CAMERA_VIEW_UP_ANGLE_THRESHOLD_DEGREES) {
+    return true;
+  }
+
+  const previousParallelScale = Number(previous.parallelScale);
+  const nextParallelScale = Number(next.parallelScale);
+  if (
+    Number.isFinite(previousParallelScale) &&
+    Number.isFinite(nextParallelScale) &&
+    Math.abs(previousParallelScale - nextParallelScale) > CAMERA_PARALLEL_SCALE_DELTA_THRESHOLD
+  ) {
+    return true;
+  }
+
+  const previousViewAngle = Number(previous.viewAngle);
+  const nextViewAngle = Number(next.viewAngle);
+  if (
+    Number.isFinite(previousViewAngle) &&
+    Number.isFinite(nextViewAngle) &&
+    Math.abs(previousViewAngle - nextViewAngle) > CAMERA_VIEW_ANGLE_THRESHOLD_DEGREES
+  ) {
+    return true;
+  }
+
+  const clippingRangeDelta = vectorDistance(
+    previous.clippingRange,
+    next.clippingRange
+  );
+  if (clippingRangeDelta > CAMERA_CLIPPING_RANGE_DELTA_THRESHOLD) {
+    return true;
+  }
+
+  return false;
+}
+
 // ============================================================================
 // VIEW ENDPOINTS
 // ============================================================================
@@ -130,7 +287,7 @@ router.get("/:id", async (req, res, next) => {
  * Create a new view configuration
  */
 router.post("/", async (req, res, next) => {
-  const { pool, wsManager } = req.app.locals;
+  const { pool, wsManager, provenanceService } = req.app.locals;
 
   try {
     const user = getUser(req);
@@ -170,16 +327,17 @@ router.post("/", async (req, res, next) => {
     const result = await pool.query(
       `
       INSERT INTO view_configurations (
-        dataset_id, file_version_id, branch_id,
+        project_id, dataset_id, file_version_id, branch_id,
         name, description,
         camera, filters, widgets, color_maps,
         annotations_visible, visibility, is_shared,
         owner_user_id, saved_by_user, forked_from
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true, $15)
       RETURNING *
     `,
       [
+        projectId || null,
         fileId,
         fileVersionId,
         branchId || null,
@@ -198,6 +356,33 @@ router.post("/", async (req, res, next) => {
     );
 
     const view = result.rows[0];
+
+    if (view.project_id && provenanceService) {
+      const transition = await provenanceService.captureViewTransition({
+        projectId: view.project_id,
+        view,
+        user,
+        actionType: "view:create",
+        actionIntent: "create_view",
+        actionSummary: `Created view "${view.name}"`,
+        metadata: {
+          datasetId: view.dataset_id,
+          branchId: view.branch_id,
+        },
+        snapshotName: `${view.name} Initial State`,
+        snapshotDescription: `Initial persisted state for ${view.name}`,
+      });
+
+      if (wsManager) {
+        wsManager.provenanceUpdated(view.project_id, {
+          viewId: view.id,
+          actionType: transition.history.action_type,
+          historyId: transition.history.id,
+          snapshotId: transition.snapshot.id,
+        });
+        wsManager.analysisSnapshotCreated(view.project_id, transition.snapshot);
+      }
+    }
 
     // Audit log
     if (req.audit) {
@@ -275,7 +460,7 @@ router.post("/", async (req, res, next) => {
  * Update a view configuration
  */
 router.put("/:id", async (req, res, next) => {
-  const { pool, wsManager } = req.app.locals;
+  const { pool, wsManager, provenanceService } = req.app.locals;
 
   try {
     const { id } = req.params;
@@ -293,6 +478,7 @@ router.put("/:id", async (req, res, next) => {
     }
 
     const beforeState = existing.rows[0];
+    const changedFields = [];
 
     // Build dynamic update query
     const allowedFields = [
@@ -347,6 +533,7 @@ router.put("/:id", async (req, res, next) => {
         }
         setClauses.push(`${dbField} = $${paramIndex++}`);
         values.push(value);
+        changedFields.push(bodyField);
       }
     }
 
@@ -371,6 +558,8 @@ router.put("/:id", async (req, res, next) => {
     );
 
     const view = result.rows[0];
+    const { actionType, actionIntent } = deriveUpdateAction(changedFields);
+    const actionSummary = `${summarizeFieldChanges(changedFields)} on "${view.name}"`;
 
     // Audit log
     if (req.audit) {
@@ -381,6 +570,40 @@ router.put("/:id", async (req, res, next) => {
         before: { name: beforeState.name },
         after: { name: view.name },
       });
+    }
+
+    const cameraOnlyUpdate =
+      changedFields.length === 1 && changedFields.includes("camera");
+    const shouldCaptureCameraChange =
+      !cameraOnlyUpdate || hasMeaningfulCameraChange(beforeState.camera, view.camera);
+
+    if (view.project_id && provenanceService && shouldCaptureCameraChange) {
+      const transition = await provenanceService.captureViewTransition({
+        projectId: view.project_id,
+        view,
+        user,
+        actionType,
+        actionIntent,
+        actionSummary,
+        metadata: {
+          changedFields,
+          previousName: beforeState.name,
+        },
+        snapshotName: `${view.name} Update`,
+        snapshotDescription: actionSummary,
+      });
+
+      if (wsManager) {
+        wsManager.provenanceUpdated(view.project_id, {
+          viewId: view.id,
+          actionType: transition.history.action_type,
+          historyId: transition.history.id,
+          snapshotId: transition.snapshot.id,
+        });
+        wsManager.analysisSnapshotCreated(view.project_id, transition.snapshot);
+      }
+    } else if (cameraOnlyUpdate) {
+      log.debug(`Skipped low-signal camera provenance event for view ${view.id}`);
     }
 
     // Broadcast update to all clients in the project
@@ -451,7 +674,7 @@ router.put("/:id", async (req, res, next) => {
  * Delete a view (soft delete)
  */
 router.delete("/:id", async (req, res, next) => {
-  const { pool, wsManager } = req.app.locals;
+  const { pool, wsManager, provenanceService } = req.app.locals;
 
   try {
     const { id } = req.params;
@@ -474,6 +697,37 @@ router.delete("/:id", async (req, res, next) => {
       "UPDATE view_configurations SET status = 'archived', updated_at = NOW() WHERE id = $1",
       [id]
     );
+
+    if (view.project_id && provenanceService) {
+      const archivedView = {
+        ...view,
+        status: "archived",
+      };
+      const transition = await provenanceService.captureViewTransition({
+        projectId: view.project_id,
+        view: archivedView,
+        user,
+        actionType: "view:delete",
+        actionIntent: "remove_view",
+        actionSummary: `Archived view "${view.name}"`,
+        metadata: {
+          previousStatus: view.status,
+          nextStatus: "archived",
+        },
+        snapshotName: `${view.name} Archived`,
+        snapshotDescription: `Final archived state for ${view.name}`,
+      });
+
+      if (wsManager) {
+        wsManager.provenanceUpdated(view.project_id, {
+          viewId: view.id,
+          actionType: transition.history.action_type,
+          historyId: transition.history.id,
+          snapshotId: transition.snapshot.id,
+        });
+        wsManager.analysisSnapshotCreated(view.project_id, transition.snapshot);
+      }
+    }
 
     // Audit log
     if (req.audit) {
@@ -509,7 +763,7 @@ router.delete("/:id", async (req, res, next) => {
  * Create a copy of a view
  */
 router.post("/:id/duplicate", async (req, res, next) => {
-  const { pool } = req.app.locals;
+  const { pool, provenanceService, wsManager } = req.app.locals;
 
   try {
     const { id } = req.params;
@@ -532,16 +786,17 @@ router.post("/:id/duplicate", async (req, res, next) => {
     const result = await pool.query(
       `
       INSERT INTO view_configurations (
-        dataset_id, file_version_id, branch_id,
+        project_id, dataset_id, file_version_id, branch_id,
         name, description,
         camera, filters, widgets, color_maps,
         annotations_visible, visibility, is_shared,
         owner_user_id, saved_by_user
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'private', false, $11, true)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'private', false, $12, true)
       RETURNING *
     `,
       [
+        source.project_id || null,
         source.dataset_id,
         source.file_version_id,
         source.branch_id,
@@ -556,9 +811,41 @@ router.post("/:id/duplicate", async (req, res, next) => {
       ]
     );
 
+    const duplicatedView = result.rows[0];
+
+    if (duplicatedView.project_id && provenanceService) {
+      const transition = await provenanceService.captureViewTransition({
+        projectId: duplicatedView.project_id,
+        view: duplicatedView,
+        user,
+        actionType: "view:duplicate",
+        actionIntent: "branch_analysis",
+        actionSummary: `Duplicated view "${source.name}" into "${duplicatedView.name}"`,
+        metadata: {
+          sourceViewId: source.id,
+          sourceViewName: source.name,
+        },
+        snapshotName: `${duplicatedView.name} Initial State`,
+        snapshotDescription: `Initial state for duplicated view ${duplicatedView.name}`,
+      });
+
+      if (wsManager) {
+        wsManager.provenanceUpdated(duplicatedView.project_id, {
+          viewId: duplicatedView.id,
+          actionType: transition.history.action_type,
+          historyId: transition.history.id,
+          snapshotId: transition.snapshot.id,
+        });
+        wsManager.analysisSnapshotCreated(
+          duplicatedView.project_id,
+          transition.snapshot
+        );
+      }
+    }
+
     res.status(201).json({
       success: true,
-      view: result.rows[0],
+      view: duplicatedView,
     });
   } catch (error) {
     next(error);

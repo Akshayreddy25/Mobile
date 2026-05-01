@@ -78,6 +78,7 @@ import { RENDER_MODES } from '@UI/react/hooks/useCanvasDimensions.js';
 import { Thumbnail } from '@UI/react/components/atoms/Thumbnail';
 import { SubsetCardById } from '@UI/react/components/workspace/Canvas/SubsetCard';
 import { getViewConfigurationManager, getDatasetManager } from '@Init/appInitializer.js';
+import { usePresence } from '@UI/react/hooks/usePresence.js';
 import './CanvasCell.scss';
 
 // =============================================================================
@@ -199,6 +200,14 @@ export const CanvasCell = memo(function CanvasCell({
     const positionColor = useMemo(() => {
         return getCellColorByPosition(row, col);
     }, [row, col]);
+
+    const { users } = usePresence();
+    const focusedByUsers = useMemo(() => {
+        if (!viewId) return [];
+        return users.filter((user) => !user.isYou && user.focusedViewId === viewId);
+    }, [users, viewId]);
+    const focusBadgeUsers = focusedByUsers.slice(0, 2);
+    const focusExtraCount = focusedByUsers.length - focusBadgeUsers.length;
 
     // Use position-based color (hex string for CSS)
     const instanceColor = positionColor.hex;
@@ -771,6 +780,27 @@ export const CanvasCell = memo(function CanvasCell({
             {(renderMode === RENDER_MODES.THUMBNAIL || renderMode === RENDER_MODES.SNAPSHOT) && !isEmpty && (
                 <div className="canvas-cell__isolation-hint">
                     <Icon name="zoomIn" size={12} />
+                </div>
+            )}
+
+            {/* Focused by other users */}
+            {focusedByUsers.length > 0 && (
+                <div className="canvas-cell__focus-indicator">
+                    {focusBadgeUsers.map((user) => (
+                        <span
+                            key={user.clientId || user.userId}
+                            className="canvas-cell__focus-badge"
+                            style={{ '--focus-color': user.userColor || '#60a5fa' }}
+                            title={`${user.userName} focused`}
+                        >
+                            {user.userName}
+                        </span>
+                    ))}
+                    {focusExtraCount > 0 && (
+                        <span className="canvas-cell__focus-badge canvas-cell__focus-badge--more">
+                            +{focusExtraCount}
+                        </span>
+                    )}
                 </div>
             )}
 

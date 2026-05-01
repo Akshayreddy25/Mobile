@@ -327,6 +327,20 @@ export function LeftPanelProvider({ children, defaultTab = 'files' }) {
         };
     }, []);
 
+    useEffect(() => {
+        const handleNavigateToPanel = (event) => {
+            const panelId = event?.detail?.panelId;
+            if (LEFT_PANEL_TABS.some((tab) => tab.id === panelId)) {
+                setActiveTab(panelId);
+            }
+        };
+
+        window.addEventListener('cia:navigate-to-panel', handleNavigateToPanel);
+        return () => {
+            window.removeEventListener('cia:navigate-to-panel', handleNavigateToPanel);
+        };
+    }, []);
+
     // Keyboard shortcut handler
     useEffect(() => {
         const handleKeyDown = (e) => {

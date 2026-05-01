@@ -27,6 +27,7 @@ import { WebsocketProvider } from "y-websocket";
 import clientConfig from "@Core/config/clientConfig.js";
 import { sessionManager } from "@Core/session/sessionManager";
 import { authService } from "@Services/authService.js";
+import { getUserId as getPresenceUserId, getUserName as getPresenceUserName } from "@Collaboration/presence/userManagement.js";
 import { sync as log } from "@Utils/logger.js";
 
 // ============================================================================
@@ -59,6 +60,10 @@ export const yVRControllers = ydoc.getMap("vrControllers");
 // Text chat: Array of { userId, message, timestamp }
 // NOTE: Planning migration to Matrix-CRDT for federation and E2EE
 export const yText = ydoc.getArray("chatMessages");
+
+// Provenance tracking: Tracking all interaction states and their branching logic
+// Nodes map format: { id: { parent, intent, state, timestamp, user, branches: [] } }
+export const yProvenance = ydoc.getMap("provenance");
 
 // ============================================================================
 // Provider Initialization
@@ -100,12 +105,12 @@ export async function initializeYjsProvider() {
   if (token) {
     params.token = token;
   }
-  if (clientConfig.devBypassAuth) {
-    const user = authService.getUser?.();
-    if (user?.id) {
-      params.userId = user.id;
-      params.username = user.name;
-    }
+  const user = authService.getUser?.();
+  const userId = getPresenceUserId() || user?.id;
+  const userName = getPresenceUserName() || user?.name;
+  if (userId) {
+    params.userId = userId;
+    params.username = userName;
   }
 
   _provider = new WebsocketProvider(wsUrl, roomId, ydoc, {

@@ -49,7 +49,8 @@ export function useLayoutState() {
     const savedState = loadLayoutState();
     if (savedState) {
       setLeftOpen(savedState.leftOpen ?? true);
-      setRightOpen(savedState.rightOpen ?? true);
+      // Always show the right panel by default (ignore stored "closed" state)
+      setRightOpen(savedState.rightOpen === false ? true : (savedState.rightOpen ?? true));
       setLeftWidth(savedState.leftWidth ?? PANEL_CONSTRAINTS.left.default);
       setRightWidth(savedState.rightWidth ?? PANEL_CONSTRAINTS.right.default);
     }

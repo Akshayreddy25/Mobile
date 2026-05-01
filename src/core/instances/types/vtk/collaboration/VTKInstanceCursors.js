@@ -25,12 +25,14 @@ import {
   onShowOthersCursorsChange,
 } from "@Collaboration/presence/cursors.js";
 import { getUserId } from "@Collaboration/presence/userManagement.js";
+import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 import { worldToScreen } from "@VTK/utils/vtkRaycaster.js";
 import { cursor as log } from "@Utils/logger.js";
 import { hexToRgb, clamp } from "@Utils/colorHelpers.js";
 
 // VTK imports for 3D cursor actors
 import vtkCircleSource from "@kitware/vtk.js/Filters/Sources/CircleSource";
+import vtkLineSource from "@kitware/vtk.js/Filters/Sources/LineSource";
 import vtkMapper from "@kitware/vtk.js/Rendering/Core/Mapper";
 import vtkActor from "@kitware/vtk.js/Rendering/Core/Actor";
 
@@ -500,24 +502,29 @@ class VTKInstanceCursors {
     circleSource.setRadius(CURSOR_RING_RADIUS);
     circleSource.setResolution(CURSOR_RING_RESOLUTION);
     circleSource.setLines(true); // Render as lines (outline), not filled
-    circleSource.setFace(false); // Don't create a filled face
+    // Create line source for VR Raycast lines
+    const lineSource = vtkLineSource.newInstance();
+    lineSource.setPoint1(0, 0, 0);
+    lineSource.setPoint2(0, 0, 1);
 
-    // Create mapper for circle
-    const circleMapper = vtkMapper.newInstance();
-    circleMapper.setInputConnection(circleSource.getOutputPort());
+    // Create mapper for circle/line
+    const mapper = vtkMapper.newInstance();
+    // Default to circle
+    mapper.setInputConnection(circleSource.getOutputPort());
 
-    // Create actor for circle
-    const circleActor = vtkActor.newInstance();
-    circleActor.setMapper(circleMapper);
-    circleActor.getProperty().setLineWidth(2.5); // Thicker line for visibility
-    circleActor.getProperty().setAmbient(1.0); // Full ambient for consistent color
-    circleActor.getProperty().setDiffuse(0.0); // No diffuse lighting
-    circleActor.setPickable(false); // Don't interfere with scene picking
+    // Create actor
+    const actor = vtkActor.newInstance();
+    actor.setMapper(mapper);
+    actor.getProperty().setLineWidth(3.0); // Make laser thick
+    actor.getProperty().setAmbient(1.0);
+    actor.getProperty().setDiffuse(0.0);
+    actor.setPickable(false);
 
     return {
       circleSource,
-      circleMapper,
-      actor: circleActor,
+      lineSource,
+      mapper,
+      actor,
       inUse: false,
       userId: null,
     };
@@ -665,20 +672,43 @@ class VTKInstanceCursors {
   _renderActorCursor(state, userId, cursorData, isSelf = false) {
     const cursorActor = this._acquireActor(state, userId);
     const { world, normal, color } = cursorData;
-
+    
     // Calculate cursor size based on scene scale (cached)
     const ringRadius = this._getRingRadius(state);
 
-    // Update circle source
-    cursorActor.circleSource.setRadius(ringRadius);
-    cursorActor.circleSource.setCenter([world.x, world.y, world.z]);
+    // Check if the user is in VR
+    const isVR = typeof userId === 'string' && presenceSystem.getOnlineUsers()
+        .find(u => (u.userId === userId || u.odbc === userId) && (u.deviceType === 'vr' || u.capabilities?.xrCapable));
 
-    // Orient the ring to lie flat on the surface if we have a normal
-    if (normal && (normal.x !== 0 || normal.y !== 0 || normal.z !== 0)) {
-      cursorActor.circleSource.setNormal([normal.x, normal.y, normal.z]);
+    // Update geometry based on modality
+    if (isVR) {
+        // Render as a laser line intersecting the volume
+        cursorActor.mapper.setInputConnection(cursorActor.lineSource.getOutputPort());
+        cursorActor.actor.getProperty().setLineWidth(4.0); // Thicker line
+        
+        // Raycast originates from world + normal, hits world
+        const p1 = [world.x, world.y, world.z];
+        const p2 = [
+            world.x + (normal?.x || 0) * (ringRadius * 10),
+            world.y + (normal?.y || 0) * (ringRadius * 10),
+            world.z + (normal?.z || 1) * (ringRadius * 10)
+        ];
+        cursorActor.lineSource.setPoint1(...p1);
+        cursorActor.lineSource.setPoint2(...p2);
     } else {
-      // Default to facing camera (Z-up)
-      cursorActor.circleSource.setNormal([0, 0, 1]);
+        // Desktop user (flat circle)
+        cursorActor.mapper.setInputConnection(cursorActor.circleSource.getOutputPort());
+        cursorActor.actor.getProperty().setLineWidth(2.5);
+        cursorActor.circleSource.setRadius(ringRadius);
+        cursorActor.circleSource.setCenter([world.x, world.y, world.z]);
+
+        // Orient the ring to lie flat on the surface if we have a normal
+        if (normal && (normal.x !== 0 || normal.y !== 0 || normal.z !== 0)) {
+          cursorActor.circleSource.setNormal([normal.x, normal.y, normal.z]);
+        } else {
+          // Default to facing camera (Z-up)
+          cursorActor.circleSource.setNormal([0, 0, 1]);
+        }
     }
 
     // Set color from user
@@ -734,6 +764,19 @@ class VTKInstanceCursors {
       if (label) {
         const shouldShowLabel = !isSelf && getCursorNamesVisible();
         label.style.display = shouldShowLabel ? "block" : "none";
+        
+        // Update label content dynamically
+        const fullUser = presenceSystem.getOnlineUsers().find(u => u.userId === userId || u.odbc === userId);
+        let labelHTML = cursorData.name || "Unknown";
+        if (fullUser) {
+          if (fullUser.handRaised) labelHTML = `✋ ${labelHTML}`;
+          if (fullUser.role === 'presenter') labelHTML = `⭐ ${labelHTML}`;
+          if (fullUser.role === 'editor') labelHTML = `✏️ ${labelHTML}`;
+          if (fullUser.activity?.label) {
+             labelHTML += `<br><span style="font-size: 8px; opacity: 0.8; font-weight: normal">[${fullUser.activity.label}]</span>`;
+          }
+        }
+        label.innerHTML = labelHTML;
       }
     } else {
       cursorEl.style.display = "none";
@@ -751,6 +794,19 @@ class VTKInstanceCursors {
       state.labels.set(userId, labelEl);
       state.container.appendChild(labelEl);
     }
+
+    // Update label content dynamically
+    const fullUser = presenceSystem.getOnlineUsers().find(u => u.userId === userId || u.odbc === userId);
+    let labelHTML = cursorData.name || "Unknown";
+    if (fullUser) {
+      if (fullUser.handRaised) labelHTML = `✋ ${labelHTML}`;
+      if (fullUser.role === 'presenter') labelHTML = `⭐ ${labelHTML}`;
+      if (fullUser.role === 'editor') labelHTML = `✏️ ${labelHTML}`;
+      if (fullUser.activity?.label) {
+         labelHTML += `<br><span style="font-size: 8px; opacity: 0.8; font-weight: normal">[${fullUser.activity.label}]</span>`;
+      }
+    }
+    labelEl.innerHTML = labelHTML;
 
     // Check if cursor names should be visible
     const namesVisible = getCursorNamesVisible();

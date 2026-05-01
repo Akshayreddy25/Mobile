@@ -88,6 +88,9 @@ services:
       API_URL: http://api:3001
       # Development bypass
       DEV_BYPASS_AUTH: ${DEV_BYPASS_AUTH:-false}
+      # LiveKit voice token signing
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret}
       # Internal auth for worker callbacks
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
       # Matrix Federation

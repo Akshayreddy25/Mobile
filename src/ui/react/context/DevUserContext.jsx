@@ -17,9 +17,9 @@ import React, {
 } from "react";
 import {
     MOCK_USERS,
-    getDefaultMockUser,
     getMockUser,
-    getStoredMockUserId,
+    getResolvedMockUser,
+    getResolvedMockUserId,
     storeMockUserId,
 } from "@Config/mockUsers.js";
 import { config } from "@Core/config/clientConfig.js";
@@ -55,19 +55,7 @@ export function DevUserProvider({ children, forceDevMode = false }) {
     // Current mock user state
     const [currentUser, setCurrentUser] = useState(() => {
         if (!isDevMode) return null;
-
-        // Try to restore from localStorage
-        const storedId = getStoredMockUserId();
-        if (storedId) {
-            const stored = getMockUser(storedId);
-            if (stored) {
-                log.debug("DevUserContext: Restored user from storage:", stored.name);
-                return stored;
-            }
-        }
-
-        // Default to first mock user
-        return getDefaultMockUser();
+        return getResolvedMockUser();
     });
 
     // Switch to a different mock user
@@ -129,14 +117,24 @@ export function DevUserProvider({ children, forceDevMode = false }) {
         userColor: currentUser?.color || "#6366f1",
     };
 
-    // Log initial user on mount
     useEffect(() => {
-        if (isDevMode && currentUser) {
-            log.info(
-                `DevUserContext: Active as "${currentUser.name}" (${currentUser.id})`
-            );
+        if (!isDevMode) return;
+
+        const resolvedUserId = getResolvedMockUserId();
+        const resolvedUser = getResolvedMockUser();
+
+        if (resolvedUserId) {
+            storeMockUserId(resolvedUserId);
         }
-    }, []);
+
+        if (!currentUser || currentUser.id !== resolvedUser.id) {
+            setCurrentUser(resolvedUser);
+        }
+
+        log.info(
+            `DevUserContext: Active as "${resolvedUser.name}" (${resolvedUser.id})`
+        );
+    }, [isDevMode, currentUser]);
 
     return (
         <DevUserContext.Provider value={value}>{children}</DevUserContext.Provider>

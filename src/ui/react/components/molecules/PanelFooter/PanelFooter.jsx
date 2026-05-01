@@ -11,7 +11,7 @@
  * />
  */
 
-import React, { memo } from 'react';
+import React, { memo, useRef } from 'react';
 import { Icon, IconButton, Tooltip } from '@UI/react/components/atoms';
 import { useAdaptive } from '@UI/react/context';
 import './PanelFooter.scss';
@@ -20,7 +20,7 @@ import './PanelFooter.scss';
  * @typedef {Object} PanelFooterProps
  * @property {() => void} [onHelp] - Help button click handler
  * @property {() => void} [onNewFolder] - New folder button click handler
- * @property {() => void} [onUpload] - Upload button click handler
+ * @property {(file: File) => void} [onUpload] - Upload button click handler
  * @property {() => void} [onRefresh] - Refresh button click handler
  * @property {boolean} [isUploading=false] - Whether upload is in progress
  * @property {boolean} [isRefreshing=false] - Whether refresh is in progress
@@ -45,12 +45,34 @@ export const PanelFooter = memo(function PanelFooter({
     className = '',
 }) {
     const { isVR, tokens } = useAdaptive();
+    const fileInputRef = useRef(null);
 
     const classList = [
         'panel-footer',
         isVR && 'panel-footer--vr',
         className,
     ].filter(Boolean).join(' ');
+
+    const handleUploadClick = () => {
+        // Trigger the hidden file input
+        if (fileInputRef.current) {
+            fileInputRef.current.click();
+        }
+    };
+
+    const handleFileSelected = (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length > 0 && onUpload) {
+            // Call onUpload for each selected file
+            files.forEach(file => {
+                onUpload(file);
+            });
+        }
+        // Reset the input so the same file can be selected again
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    };
 
     return (
         <div className={classList}>
@@ -84,20 +106,31 @@ export const PanelFooter = memo(function PanelFooter({
 
             {/* Upload button */}
             {onUpload && (
-                <button
-                    type="button"
-                    className="panel-footer__upload"
-                    onClick={onUpload}
-                    disabled={isUploading}
-                    aria-label={uploadLabel}
-                >
-                    <Icon
-                        name={isUploading ? 'loader' : 'upload'}
-                        size={isVR ? 18 : 14}
-                        className={isUploading ? 'spin' : ''}
+                <>
+                    <button
+                        type="button"
+                        className="panel-footer__upload"
+                        onClick={handleUploadClick}
+                        disabled={isUploading}
+                        aria-label={uploadLabel}
+                    >
+                        <Icon
+                            name={isUploading ? 'loader' : 'upload'}
+                            size={isVR ? 18 : 14}
+                            className={isUploading ? 'spin' : ''}
+                        />
+                        <span className="panel-footer__upload-label">{uploadLabel}</span>
+                    </button>
+                    {/* Hidden file input */}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={handleFileSelected}
+                        accept=".vtp,.vtk,.obj,.ply,.stl,.gltf,.glb,.fbx,.usdz"
                     />
-                    <span className="panel-footer__upload-label">{uploadLabel}</span>
-                </button>
+                </>
             )}
 
             {/* Refresh button */}

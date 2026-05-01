@@ -12,7 +12,7 @@
  * />
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { MemberRow } from '@UI/react/components/molecules/MemberRow';
 import { EmptyState } from '@UI/react/components/molecules/EmptyState';
 import { useWorkspacePresence } from '@UI/react/hooks/useRoomPresence.js';
@@ -24,6 +24,7 @@ import '../PeopleTab.scss';
  * @property {string} searchQuery - Search filter query
  * @property {string|null} selectedMember - Selected member ID
  * @property {(memberId: string) => void} onSelectMember - Selection handler
+ * @property {Object|null} [localCapabilities] - Local capability profile
  */
 
 /**
@@ -38,12 +39,9 @@ export function BreakoutSubtab({
     searchQuery,
     selectedMember,
     onSelectMember,
+    localCapabilities,
 }) {
     const { users } = useWorkspacePresence(workspaceId);
-
-    // Cursor visibility settings
-    const [showMyCursor, setShowMyCursor] = useState(true);
-    const [showAllCursors, setShowAllCursors] = useState(true);
 
     // Filter by search query
     const filteredUsers = useMemo(() => {
@@ -74,29 +72,10 @@ export function BreakoutSubtab({
                             isSelected={selectedMember === (user.clientId || user.userId)}
                             onSelect={onSelectMember}
                             showViewing
+                            localCapabilities={localCapabilities}
                         />
                     ))
                 )}
-            </div>
-
-            <div className="people-tab__settings-panel">
-                <div className="people-tab__settings-title">Cursor Settings</div>
-                <label className="people-tab__checkbox-label">
-                    <input
-                        type="checkbox"
-                        checked={showMyCursor}
-                        onChange={(e) => setShowMyCursor(e.target.checked)}
-                    />
-                    Show my cursor to others
-                </label>
-                <label className="people-tab__checkbox-label">
-                    <input
-                        type="checkbox"
-                        checked={showAllCursors}
-                        onChange={(e) => setShowAllCursors(e.target.checked)}
-                    />
-                    Show all cursors
-                </label>
             </div>
         </div>
     );

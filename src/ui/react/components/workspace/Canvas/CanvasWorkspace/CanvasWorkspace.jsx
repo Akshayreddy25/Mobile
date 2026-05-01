@@ -2116,7 +2116,7 @@ function CanvasWorkspaceInner({
                 onSnapshot={() => {
                     log.debug('Snapshot requested from Footer2');
                     if (contextActiveView?.id) {
-                        window.dispatchEvent(new CustomEvent('cia:snapshot-view', {
+                        window.dispatchEvent(new CustomEvent('cia:view-snapshot', {
                             detail: { viewId: contextActiveView.id }
                         }));
                     }

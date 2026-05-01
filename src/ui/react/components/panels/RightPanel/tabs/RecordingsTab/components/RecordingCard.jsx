@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback } from 'react';
-import { Icon, IconButton } from '@UI/react/components/atoms';
+import { Icon } from '@UI/react/components/atoms';
 import { LabeledButton } from '@UI/react/components/molecules';
 
 /**
@@ -51,6 +51,39 @@ function formatDate(dateStr) {
     }
 }
 
+function formatPlaybackEvent(event) {
+    if (!event) return 'Ready to play';
+
+    const label = event.event_source || event.event_type || 'event';
+    return label
+        .split(':')
+        .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
+function formatPlaybackEventDetail(event) {
+    if (!event?.event_data) return 'No event details';
+
+    const { event_data: data } = event;
+
+    if (data.filterName) return `Filter: ${data.filterName}`;
+    if (data.fileName) return `Opened: ${data.fileName}`;
+    if (data.viewId) return `View: ${data.viewId.slice(0, 8)}`;
+    if (data.instanceId) return `Instance: ${data.instanceId}`;
+    if (data.row != null || data.col != null) {
+        return `Cell: ${data.row ?? '-'}, ${data.col ?? '-'}`;
+    }
+    if (data.text) return data.text;
+
+    const keys = Object.keys(data);
+    if (keys.length === 0) return 'No event details';
+
+    return keys
+        .slice(0, 3)
+        .map((key) => `${key}: ${String(data[key])}`)
+        .join(' • ');
+}
+
 /**
  * @typedef {Object} RecordingCardProps
  * @property {Object} recording - Recording data
@@ -60,6 +93,15 @@ function formatDate(dateStr) {
  * @property {function} onDownload - Callback to download recording
  * @property {function} onDelete - Callback to delete recording
  * @property {boolean} isExporting - Whether currently exporting
+ * @property {boolean} isPlaybackActive - Whether this recording is loaded in the player
+ * @property {boolean} isPlaybackPlaying - Whether playback is running
+ * @property {boolean} isPlaybackLoading - Whether playback data is loading
+ * @property {number} playbackTimeMs - Current playback time
+ * @property {number} playbackDurationMs - Playback duration
+ * @property {number} playbackEventIndex - Current playback event index
+ * @property {Object|null} playbackCurrentEvent - Current playback event
+ * @property {string|null} playbackError - Playback error message
+ * @property {function} onOpenPlayback - Callback to open playback modal
  */
 
 /**
@@ -73,15 +115,30 @@ export function RecordingCard({
     recording,
     isSelected,
     onSelect,
-    onExport,
     onDownload,
     onDelete,
-    isExporting,
+    isPlaybackActive,
+    isPlaybackPlaying,
+    isPlaybackLoading,
+    playbackTimeMs = 0,
+    playbackDurationMs = 0,
+    playbackEventIndex = -1,
+    playbackCurrentEvent = null,
+    playbackError = null,
+    onOpenPlayback,
 }) {
     const mode = recording.metadata?.mode || 'full';
     const modeIconName = RECORDING_MODES[mode] || 'monitor';
     const name = recording.metadata?.name || 'Untitled Recording';
-    const isExported = !!recording.storage_key;
+    const totalDurationMs = Number(recording.duration_ms || playbackDurationMs || 0);
+    const currentTimeMs = isPlaybackActive ? playbackTimeMs : 0;
+    const eventCount = recording.event_count || 0;
+    const playbackLabel = isPlaybackLoading
+        ? 'Loading playback events...'
+        : playbackError || formatPlaybackEvent(playbackCurrentEvent);
+    const playbackDetail = playbackError
+        ? playbackError
+        : formatPlaybackEventDetail(playbackCurrentEvent);
 
     const handleDelete = useCallback((e) => {
         e.stopPropagation();
@@ -90,15 +147,15 @@ export function RecordingCard({
         }
     }, [recording.id, onDelete]);
 
-    const handleExport = useCallback((e) => {
-        e.stopPropagation();
-        onExport(recording.id);
-    }, [recording.id, onExport]);
-
     const handleDownload = useCallback((e) => {
         e.stopPropagation();
         onDownload(recording.id);
     }, [recording.id, onDownload]);
+
+    const handleOpenPlayback = useCallback((e) => {
+        e.stopPropagation();
+        onOpenPlayback(recording.id);
+    }, [onOpenPlayback, recording.id]);
 
     return (
         <div
@@ -107,7 +164,13 @@ export function RecordingCard({
         >
             <div className="recording-card__main">
                 {/* Thumbnail */}
-                <div className="recording-card__thumbnail">
+                <div
+                    className="recording-card__thumbnail"
+                    onClick={recording.status !== 'recording' ? handleOpenPlayback : undefined}
+                    role={recording.status !== 'recording' ? 'button' : undefined}
+                    tabIndex={recording.status !== 'recording' ? 0 : undefined}
+                    title={recording.status !== 'recording' ? 'Open playback details' : undefined}
+                >
                     {recording.status === 'recording' ? (
                         <span className="recording-card__live-indicator">
                             <Icon name="circle" size={16} className="recording-card__live-dot" />
@@ -131,11 +194,6 @@ export function RecordingCard({
                         <span className="recording-card__mode">
                             <Icon name={modeIconName} size={10} />
                         </span>
-                        {isExported && (
-                            <span className="recording-card__exported" title="Exported to storage">
-                                <Icon name="checkCircle" size={10} />
-                            </span>
-                        )}
                     </div>
                     <div className="recording-card__date">
                         {formatDate(recording.started_at)}
@@ -155,51 +213,47 @@ export function RecordingCard({
                         )}
                     </div>
 
-                    {/* Playback controls */}
+                    {/* Playback summary */}
                     {recording.status !== 'recording' && (
-                        <div className="recording-card__playback">
-                            <IconButton
-                                icon="skipBack"
-                                size="sm"
-                                disabled
-                                className="recording-card__playback-btn"
-                            />
-                            <IconButton
-                                icon="play"
-                                size="sm"
-                                disabled
-                                tooltip="Playback coming soon"
-                                className="recording-card__playback-btn recording-card__playback-btn--play"
-                            />
-                            <IconButton
-                                icon="skipForward"
-                                size="sm"
-                                disabled
-                                className="recording-card__playback-btn"
-                            />
-
-                            <div className="recording-card__progress">
-                                <div className="recording-card__progress-bar" />
+                        <div className="recording-card__playback-summary">
+                            <div className="recording-card__playback-summary-main">
+                                <span className="recording-card__playback-summary-label">
+                                    {isPlaybackActive
+                                        ? (isPlaybackPlaying ? 'Playback running' : 'Playback paused')
+                                        : 'Playback ready'}
+                                </span>
+                                <span className="recording-card__playback-summary-detail">
+                                    {playbackLabel}
+                                </span>
                             </div>
+                            <span className="recording-card__playback-summary-time">
+                                {formatDurationMs(currentTimeMs)} / {formatDurationMs(totalDurationMs)}
+                            </span>
+                        </div>
+                    )}
 
-                            <span className="recording-card__progress-time">
-                                0:00 / {formatDurationMs(recording.duration_ms)}
+                    {recording.status !== 'recording' && (
+                        <div className="recording-card__playback-status">
+                            <span>{playbackDetail}</span>
+                            <span>
+                                {eventCount > 0
+                                    ? `${Math.max(playbackEventIndex + 1, 0)} / ${eventCount} events`
+                                    : '0 events captured'}
                             </span>
                         </div>
                     )}
 
                     {/* Actions */}
                     <div className="recording-card__actions">
-                        {!isExported && recording.status !== 'recording' && (
+                        {recording.status !== 'recording' && (
                             <LabeledButton
-                                icon={isExporting ? 'loader' : 'upload'}
-                                label="Export"
-                                onClick={handleExport}
-                                disabled={isExporting}
-                                tooltip="Export to storage"
+                                icon="play"
+                                label="Open Playback"
+                                onClick={handleOpenPlayback}
+                                tooltip="Open playback details"
                                 size="sm"
                                 variant="ghost"
-                                color="green"
+                                color="red"
                             />
                         )}
                         {recording.status !== 'recording' && (
@@ -213,12 +267,14 @@ export function RecordingCard({
                                 color="blue"
                             />
                         )}
-                        <IconButton
+                        <LabeledButton
                             icon="delete"
+                            label="Delete"
                             onClick={handleDelete}
                             tooltip="Delete recording"
                             size="sm"
                             variant="ghost"
+                            color="red"
                         />
                     </div>
                 </div>

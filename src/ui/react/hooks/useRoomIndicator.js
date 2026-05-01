@@ -7,7 +7,7 @@
 // - Actions for switching rooms
 // - Create room functionality
 
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { config } from "@Core/config/clientConfig.js";
 import { presenceSystem } from "@Collaboration/presence/presenceSystem.js";
 import { authService } from "@Services/authService.js";
@@ -58,6 +58,15 @@ export function useRoomIndicator({
 } = {}) {
   const apiBase = config.apiBaseUrl || "http://localhost:3001/api";
   const { isAuthenticated } = useAuth();
+  const inviteRoomId =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("inviteRoom")
+      : null;
+  const inviteFresh =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("inviteFresh")
+      : null;
+  const inviteHandledRef = useRef(false);
 
   // ===========================================================================
   // CURRENT ROOM STATE
@@ -69,6 +78,13 @@ export function useRoomIndicator({
   // Room actions from presence system
   const { setRoom } = useRoomActions();
 
+  const buildAuthHeaders = useCallback(async (includeContentType = true) => {
+    const baseHeaders = includeContentType
+      ? { "Content-Type": "application/json" }
+      : {};
+    return authService.buildRequestHeaders(baseHeaders);
+  }, []);
+
   // ===========================================================================
   // FETCH ROOMS FROM API
   // ===========================================================================
@@ -77,18 +93,7 @@ export function useRoomIndicator({
       if (!projectId) return [];
 
       try {
-        const headers = {
-          "Content-Type": "application/json",
-        };
-        const authHeader = await authService.getAuthHeader().catch(() => null);
-        if (authHeader) {
-          headers.Authorization = authHeader;
-        } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-          const devUser = authService.getUser?.();
-          if (devUser?.id) headers["x-user-id"] = devUser.id;
-          if (devUser?.name) headers["x-user-name"] = devUser.name;
-          if (devUser?.email) headers["x-user-email"] = devUser.email;
-        }
+        const headers = await buildAuthHeaders();
 
         const response = await fetch(`${apiBase}/projects/${projectId}/rooms`, {
           signal,
@@ -111,7 +116,7 @@ export function useRoomIndicator({
         throw error;
       }
     },
-    [apiBase, projectId]
+    [apiBase, buildAuthHeaders, projectId]
   );
 
   const {
@@ -121,7 +126,7 @@ export function useRoomIndicator({
     refetch: refetchRooms,
   } = useAsyncData(fetchRooms, [projectId, isAuthenticated], {
     initialData: [],
-    enabled: !!projectId && isAuthenticated,
+    enabled: !!projectId,
   });
 
   // ===========================================================================
@@ -140,6 +145,26 @@ export function useRoomIndicator({
       }
     }
   }, [rooms, currentRoomId, setRoom]);
+
+  useEffect(() => {
+    const unsubscribe = presenceSystem.onRoomChange((nextRoomId) => {
+      setCurrentRoomId(nextRoomId || null);
+
+      if (!nextRoomId) {
+        setCurrentRoomName("No Room");
+        setCurrentRoomType("breakout");
+        return;
+      }
+
+      const nextRoom = rooms.find((room) => room.id === nextRoomId);
+      if (nextRoom) {
+        setCurrentRoomName(nextRoom.name);
+        setCurrentRoomType(nextRoom.room_type || "main");
+      }
+    });
+
+    return unsubscribe;
+  }, [rooms]);
 
   // ===========================================================================
   // PRESENCE DATA FOR CURRENT ROOM
@@ -216,24 +241,63 @@ export function useRoomIndicator({
     [rooms, setRoom, onRoomChange]
   );
 
+  const joinRoomById = useCallback(
+    async (roomId) => {
+      if (!projectId || !roomId) return false;
+
+      const headers = await buildAuthHeaders();
+      const response = await fetch(
+        `${apiBase}/projects/${projectId}/rooms/${roomId}/join`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers,
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Failed to join room: ${response.status}`);
+      }
+
+      return true;
+    },
+    [apiBase, buildAuthHeaders, projectId]
+  );
+
+  useEffect(() => {
+    if (inviteHandledRef.current) return;
+    if (!inviteRoomId) return;
+    if (!projectId || rooms.length === 0) return;
+
+    const invitedRoom = rooms.find((room) => room.id === inviteRoomId);
+    if (!invitedRoom) return;
+
+    inviteHandledRef.current = true;
+
+    (async () => {
+      try {
+        await joinRoomById(inviteRoomId);
+        switchRoom(inviteRoomId, invitedRoom.name);
+
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("inviteRoom");
+        nextUrl.searchParams.delete("inviteFresh");
+        window.history.replaceState({}, "", nextUrl.toString());
+
+        log.info("Joined room from invite link:", invitedRoom.name);
+      } catch (error) {
+        inviteHandledRef.current = false;
+        log.error("Failed to process room invite:", error);
+      }
+    })();
+  }, [inviteFresh, inviteRoomId, joinRoomById, projectId, rooms, switchRoom]);
+
   // ===========================================================================
   // CREATE ROOM MUTATION
   // ===========================================================================
   const createRoomFn = useCallback(
     async (roomData) => {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {
-        "Content-Type": "application/json",
-      };
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      const headers = await buildAuthHeaders();
 
       const response = await fetch(`${apiBase}/projects/${projectId}/rooms`, {
         method: "POST",
@@ -252,7 +316,7 @@ export function useRoomIndicator({
       const data = await response.json();
       return data.room;
     },
-    [apiBase, projectId]
+    [apiBase, buildAuthHeaders, projectId]
   );
 
   const {
@@ -278,17 +342,7 @@ export function useRoomIndicator({
   // ===========================================================================
   const deleteRoomFn = useCallback(
     async (roomId) => {
-      const authHeader = await authService.getAuthHeader().catch(() => null);
-      const headers = {};
-      if (authHeader) {
-        headers.Authorization = authHeader;
-      } else if (config.devBypassAuth === true || config.devBypassAuth === "true") {
-        const devUser = authService.getUser?.();
-        headers["x-user-id"] =
-          devUser?.id || "00000000-0000-0000-0000-000000000002";
-        headers["x-user-name"] = devUser?.name || "Development User";
-        headers["x-user-email"] = devUser?.email || "developer@localhost";
-      }
+      const headers = await buildAuthHeaders(false);
 
       const response = await fetch(
         `${apiBase}/projects/${projectId}/rooms/${roomId}`,
@@ -304,7 +358,7 @@ export function useRoomIndicator({
 
       return { id: roomId };
     },
-    [apiBase, projectId]
+    [apiBase, buildAuthHeaders, projectId]
   );
 
   const { mutate: deleteRoom, isLoading: isDeleting } = useAsyncMutation(

@@ -53,8 +53,8 @@ export function ParticipantCard({ participant, onAdjustVolume }) {
                 <div className="participant-card__status">
                     {participant.isMuted && <Icon name="micOff" size={10} />}
                     {!participant.isMuted && (
-                        <span className="participant-card__status-text">
-                            {participant.isSpeaking ? 'Speaking' : 'Connected'}
+                        <span className={`participant-card__status-text ${participant.isSpeaking ? 'participant-card__status-text--speaking' : ''}`}>
+                            {participant.isSpeaking ? 'Talking now' : 'Connected'}
                         </span>
                     )}
                 </div>

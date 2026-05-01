@@ -11,6 +11,7 @@ const { authenticate, optionalAuth, requireWriteAuth, setPool: setAuthPool } = r
 const authRouter = require("./routes/auth");
 const wsManager = require("./services/websocket");
 const { auditLogger, auditMiddleware } = require("./services/audit");
+const { createProvenanceService } = require("./services/provenanceService");
 const { server: log, db, http: httpLog } = require("./utils/logger");
 
 const { createRecordingService } = require("./services/recordingService");
@@ -190,7 +191,9 @@ app.locals.pool = pool;
 
 // Initialize recording service
 const recordingService = createRecordingService(pool);
+const provenanceService = createProvenanceService(pool);
 app.locals.recordingService = recordingService;
+app.locals.provenanceService = provenanceService;
 
 app.locals.minioClient = minioClient;
 app.locals.bucketName = BUCKET_NAME;
@@ -243,6 +246,8 @@ const chatRouter = require("./routes/chat");
 const syncRouter = require("./routes/sync");
 
 const recordingsRouter = require("./routes/recordings");
+const provenanceRouter = require("./routes/provenance");
+const voiceRouter = require("./routes/voice");
 
 // Saved filters and bookmarks routes
 const filtersRouter = require("./routes/filters");
@@ -297,6 +302,12 @@ app.use("/api/projects/:projectId/rooms", optionalAuth, roomsRouter);
 
 // Recording routes (nested under projects)
 app.use("/api/projects/:projectId/recordings", optionalAuth, recordingsRouter);
+
+// Analysis provenance routes (nested under projects)
+app.use("/api/projects/:projectId/provenance", optionalAuth, provenanceRouter);
+
+// Voice token routes
+app.use("/api/voice", optionalAuth, voiceRouter);
 
 // Saved filters and bookmarks routes (nested under projects)
 app.use("/api/projects/:projectId/filters", optionalAuth, filtersRouter);

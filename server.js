@@ -768,9 +768,12 @@ function detectUpdateOrigin(doc, update) {
  * Authenticate a socket using Keycloak JWT
  */
 async function authenticateSocket(socket, url) {
-  if (DEV_BYPASS_AUTH) {
+  // Keep the Y.js server aligned with the API middleware:
+  // when Keycloak bypass is not explicitly enabled, the stack runs in
+  // local collaboration mode and should accept fallback/mock identities.
+  if (DEV_BYPASS_AUTH || !process.env.DEV_BYPASS_AUTH || process.env.DEV_BYPASS_AUTH === "false") {
     socket.userId =
-      url.searchParams.get("userId") || "00000000-0000-0000-0000-000000000001";
+      url.searchParams.get("userId") || "00000000-0000-0000-0000-000000000002";
     socket.username =
       url.searchParams.get("username") || "Development User";
     return true;

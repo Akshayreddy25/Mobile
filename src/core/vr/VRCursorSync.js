@@ -38,14 +38,16 @@ export class VRCursorSync {
 
     // Cached remote cursors
     this._remoteCursors = new Map(); // odUserId -> cursorData
+    this._remoteHands = new Map(); // odUserId -> { left, right }
 
     // Throttle config
     this._updateThrottleMs = 50; // Max 20 updates/second
     this._lastUpdateTime = 0;
 
     // Observers
-    this._cursorObserverDisposer = null;
-    this._handObserverDisposer = null;
+    this._cursorObserver = null;
+    this._handObserver = null;
+    this._handCallbacks = new Set();
   }
 
   // ===========================================================================
@@ -80,8 +82,15 @@ export class VRCursorSync {
    * Set up Y.js observers for remote cursor updates
    */
   _setupObservers() {
+    if (this._cursorObserver) {
+      this._yCursors.unobserve(this._cursorObserver);
+    }
+    if (this._handObserver) {
+      this._yHands.unobserve(this._handObserver);
+    }
+
     // Cursor updates
-    this._yCursors.observe((event) => {
+    this._cursorObserver = (event) => {
       event.changes.keys.forEach((change, odUserId) => {
         if (odUserId === this._localUserId) return; // Ignore own updates
 
@@ -94,10 +103,11 @@ export class VRCursorSync {
           this._notifyRenderCallbacks(odUserId, cursorData);
         }
       });
-    });
+    };
+    this._yCursors.observe(this._cursorObserver);
 
     // Hand tracking updates (separate for higher frequency)
-    this._yHands.observe((event) => {
+    this._handObserver = (event) => {
       event.changes.keys.forEach((change, key) => {
         // Key format: odUserId_left or odUserId_right
         const [odUserId, hand] = key.split("_");
@@ -111,7 +121,8 @@ export class VRCursorSync {
           this._notifyHandCallbacks(odUserId, hand, handData);
         }
       });
-    });
+    };
+    this._yHands.observe(this._handObserver);
   }
 
   // ===========================================================================
@@ -283,6 +294,33 @@ export class VRCursorSync {
     return this.getRemoteCursors().filter((cursor) => cursor.viewId === viewId);
   }
 
+  /**
+   * Subscribe to remote hand-tracking updates.
+   *
+   * @param {Function} callback - Called with (odUserId, hand, handData, handsForUser)
+   * @returns {Function} Unsubscribe function
+   */
+  onRemoteHand(callback) {
+    this._handCallbacks.add(callback);
+    return () => {
+      this._handCallbacks.delete(callback);
+    };
+  }
+
+  /**
+   * Get hand tracking state for one remote user or all remote users.
+   */
+  getRemoteHands(odUserId = null) {
+    if (odUserId) {
+      return this._remoteHands.get(odUserId) || { left: null, right: null };
+    }
+
+    return Array.from(this._remoteHands.entries()).map(([userId, hands]) => ({
+      odUserId: userId,
+      ...hands,
+    }));
+  }
+
   // ===========================================================================
   // HELPERS
   // ===========================================================================
@@ -334,10 +372,24 @@ export class VRCursorSync {
    * Notify hand tracking callbacks
    */
   _notifyHandCallbacks(odUserId, hand, handData) {
-    // TODO: Implement hand tracking callbacks
-    log.debug(
-      "VRCursorSync._notifyHandCallbacks() - STUB: Not fully implemented"
-    );
+    const nextHands = {
+      ...(this._remoteHands.get(odUserId) || { left: null, right: null }),
+      [hand]: handData,
+    };
+
+    if (!nextHands.left && !nextHands.right) {
+      this._remoteHands.delete(odUserId);
+    } else {
+      this._remoteHands.set(odUserId, nextHands);
+    }
+
+    this._handCallbacks.forEach((callback) => {
+      try {
+        callback(odUserId, hand, handData, nextHands);
+      } catch (error) {
+        log.error("Hand callback error:", error);
+      }
+    });
   }
 
   // ===========================================================================
@@ -374,11 +426,22 @@ export class VRCursorSync {
     // Clear callbacks
     this._renderCallbacks.clear();
     this._remoteCursors.clear();
+    this._remoteHands.clear();
+    this._handCallbacks.clear();
+
+    if (this._yCursors && this._cursorObserver) {
+      this._yCursors.unobserve(this._cursorObserver);
+    }
+    if (this._yHands && this._handObserver) {
+      this._yHands.unobserve(this._handObserver);
+    }
 
     // Clear references
     this._localUserId = null;
     this._yCursors = null;
     this._yHands = null;
+    this._cursorObserver = null;
+    this._handObserver = null;
 
     log.debug("VRCursorSync: Disposed");
   }

@@ -190,6 +190,24 @@ export function LeftPanel({
         };
     }, [isCollapsed, onToggle]);
 
+    useEffect(() => {
+        const handleNavigateToPanelEvent = (event) => {
+            const panelId = event?.detail?.panelId;
+            const tab = LEFT_PANEL_TABS.find(t => t.id === panelId);
+            if (!tab) return;
+
+            handleTabChange(panelId);
+            if (isCollapsed && onToggle) {
+                onToggle();
+            }
+        };
+
+        window.addEventListener('cia:navigate-to-panel', handleNavigateToPanelEvent);
+        return () => {
+            window.removeEventListener('cia:navigate-to-panel', handleNavigateToPanelEvent);
+        };
+    }, [handleTabChange, isCollapsed, onToggle]);
+
     return (
         <div className="left-panel" data-collapsed={isCollapsed}>
             {/* Activity Bar - Always visible */}

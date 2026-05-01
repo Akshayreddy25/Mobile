@@ -141,8 +141,10 @@
   }
 
   &--speaking {
-    border-color: rgba($color-accent-green, 0.4);
-    background: rgba($color-accent-green, 0.08);
+    border-color: rgba($color-accent-green, 0.7);
+    background: rgba($color-accent-green, 0.12);
+    box-shadow: 0 0 0 1px rgba($color-accent-green, 0.25), 0 8px 20px rgba($color-accent-green, 0.12);
+    transform: translateY(-1px);
   }
 
   &__avatar {
@@ -213,6 +215,11 @@
 
   &__status-text {
     color: $color-text-tertiary;
+
+    &--speaking {
+      color: $color-accent-green;
+      font-weight: $font-weight-semibold;
+    }
   }
 
   &__actions {

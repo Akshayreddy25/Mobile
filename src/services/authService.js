@@ -15,6 +15,7 @@
 import { config } from "@Core/config/clientConfig.js";
 import { auth as log } from "@Utils/logger.js";
 import { sessionManager } from "@Core/session/sessionManager.js";
+import { getResolvedMockUser } from "@Config/mockUsers.js";
 
 // =============================================================================
 // CONSTANTS
@@ -40,6 +41,15 @@ const DEV_USER = {
   name: "CIA Admin",
   roles: ["user", "admin"],
 };
+
+function getActiveDevUser() {
+  return getResolvedMockUser() || DEV_USER;
+}
+
+function getSessionDisplayName() {
+  if (typeof window === "undefined") return null;
+  return sessionStorage.getItem("cia_username") || null;
+}
 
 // =============================================================================
 // PKCE UTILITIES
@@ -123,9 +133,16 @@ class AuthService {
     log.debug("Initializing auth service...");
 
     // Check for dev bypass mode
-    if (this._isDevBypass()) {
-      log.info("Development bypass mode - using mock user");
-      this.#user = DEV_USER;
+    if (this.isDevMode()) {
+      const activeDevUser = getActiveDevUser();
+      log.info(`Development bypass mode - using mock user "${activeDevUser.name}"`);
+      this.#user = {
+        id: activeDevUser.id,
+        externalId: activeDevUser.externalId,
+        email: activeDevUser.email,
+        name: activeDevUser.name,
+        roles: activeDevUser.roles || DEV_USER.roles,
+      };
       this.#accessToken = "dev-bypass-token";
       this.#tokenExpiry = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
       sessionManager.setToken("dev-bypass-token");
@@ -231,7 +248,7 @@ class AuthService {
    * @param {string} options.prompt - Keycloak prompt parameter (login, consent, none)
    */
   async login(options = {}) {
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       log.debug("Dev bypass - already authenticated");
       return;
     }
@@ -351,7 +368,7 @@ class AuthService {
     this._clearTokens();
     this._notifyListeners("logout");
 
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       log.debug("Dev bypass - local logout only");
       return;
     }
@@ -378,7 +395,7 @@ class AuthService {
    * @returns {Promise<boolean>} True if token was refreshed successfully
    */
   async handleUnauthorized() {
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       log.debug("Dev bypass - ignoring unauthorized");
       return true;
     }
@@ -448,8 +465,16 @@ class AuthService {
   async loginAsDev() {
     log.info("Logging in as development user...");
 
+    const activeDevUser = getActiveDevUser();
+
     // Set dev mode user
-    this.#user = { ...DEV_USER };
+    this.#user = {
+      id: activeDevUser.id,
+      externalId: activeDevUser.externalId,
+      email: activeDevUser.email,
+      name: activeDevUser.name,
+      roles: activeDevUser.roles || DEV_USER.roles,
+    };
     this.#accessToken = "dev-bypass-token";
     this.#refreshToken = null;
     this.#idToken = null;
@@ -474,7 +499,7 @@ class AuthService {
    * @returns {Promise<string|null>} Access token or null if not authenticated
    */
   async getAccessToken() {
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       return this.#accessToken;
     }
 
@@ -508,7 +533,7 @@ class AuthService {
    * Refresh the access token using the refresh token
    */
   async refreshAccessToken() {
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       return this.#accessToken;
     }
 
@@ -565,7 +590,7 @@ class AuthService {
    * @returns {boolean}
    */
   isAuthenticated() {
-    if (this._isDevBypass()) {
+    if (this.isDevMode()) {
       return true;
     }
     return this.#accessToken !== null && !this._isTokenExpired();
@@ -578,6 +603,40 @@ class AuthService {
   async getAuthHeader() {
     const token = await this.getAccessToken();
     return token ? `Bearer ${token}` : null;
+  }
+
+  /**
+   * Build request headers for API calls.
+   * In dev/mock-user mode we prefer explicit identity headers over bearer tokens
+   * so separate browser instances can act as different users reliably.
+   * @param {Object} headers
+   * @returns {Promise<Object>}
+   */
+  async buildRequestHeaders(headers = {}) {
+    const requestHeaders = { ...headers };
+
+    if (this.isDevMode()) {
+      const activeDevUser = getActiveDevUser();
+      if (activeDevUser?.id) {
+        requestHeaders["x-user-id"] = activeDevUser.id;
+      }
+      const sessionDisplayName = getSessionDisplayName();
+      if (sessionDisplayName || activeDevUser?.name) {
+        requestHeaders["x-user-name"] = sessionDisplayName || activeDevUser.name;
+      }
+      if (activeDevUser?.email) {
+        requestHeaders["x-user-email"] = activeDevUser.email;
+      }
+      delete requestHeaders.Authorization;
+      return requestHeaders;
+    }
+
+    const authHeader = await this.getAuthHeader().catch(() => null);
+    if (authHeader) {
+      requestHeaders.Authorization = authHeader;
+    }
+
+    return requestHeaders;
   }
 
   // ===========================================================================

@@ -23,6 +23,7 @@ import '../PeopleTab.scss';
  * @property {string} searchQuery - Search filter query
  * @property {string|null} selectedMember - Selected member ID
  * @property {(memberId: string) => void} onSelectMember - Selection handler
+ * @property {Object|null} [localCapabilities] - Local capability profile
  */
 
 /**
@@ -36,6 +37,7 @@ export function ProjectSubtab({
     searchQuery,
     selectedMember,
     onSelectMember,
+    localCapabilities,
 }) {
     const { allUsers, totalOnline } = useProjectPresence();
 
@@ -93,6 +95,7 @@ export function ProjectSubtab({
                                 user={user}
                                 isSelected={selectedMember === (user.clientId || user.userId)}
                                 onSelect={onSelectMember}
+                                localCapabilities={localCapabilities}
                             />
                         ))}
                     </div>

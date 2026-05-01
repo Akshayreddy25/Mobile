@@ -10,11 +10,7 @@ import {
 } from "../models/Workspace.js";
 import { workspace as log } from "@Utils/logger.js";
 import { config } from "@Core/config/clientConfig.js";
-import {
-  getStoredMockUserId,
-  getMockUser,
-  getDefaultMockUser,
-} from "@Config/mockUsers.js";
+import { authService } from "@Services/authService.js";
 
 /**
  * WorkspaceManager - Manages workspace hierarchy
@@ -69,42 +65,12 @@ class WorkspaceManagerClass {
     });
   }
 
-  _getToken() {
-    if (this._sessionManager?.getToken) {
-      return this._sessionManager.getToken();
-    }
-    return null;
-  }
-
-  _isDevMode() {
-    return config.devBypassAuth === true || config.devBypassAuth === "true";
-  }
-
-  _getDevUserHeaders() {
-    if (!this._isDevMode()) {
-      return {};
-    }
-
-    const storedId = getStoredMockUserId();
-    const user = storedId ? getMockUser(storedId) : getDefaultMockUser();
-    if (!user) return {};
-
-    return {
-      "x-user-id": user.id,
-      "x-user-email": user.email,
-      "x-user-name": user.name,
-    };
-  }
-
   async _fetch(endpoint, options = {}) {
     const url = `${this._apiBaseUrl}${endpoint}`;
-    const token = this._getToken();
-    const headers = {
+    const headers = await authService.buildRequestHeaders({
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...this._getDevUserHeaders(),
       ...options.headers,
-    };
+    });
 
     const response = await fetch(url, {
       ...options,
